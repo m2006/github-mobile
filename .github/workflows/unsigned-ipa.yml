@@ -1,0 +1,56 @@
+name: Unsigned IPA
+
+on:
+  push:
+    branches: [main, "cursor/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0.3"
+      - name: Test routing, token policy, and decoding
+        run: swift test --package-path LanCore
+
+  unsigned-ipa:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode
+        run: xcodebuild -version && xcode-select -p
+      - name: Package unsigned IPA
+        run: bash scripts/package-unsigned-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GitHubMobile-unsigned-ipa
+          path: build/GitHubMobile-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+  # macos-15 is the arm64 pool and has been cancelled for capacity.
+  # This job only starts when that job is cancelled, and still emits an arm64 iPhone binary.
+  unsigned-ipa-intel:
+    needs: unsigned-ipa
+    if: always() && needs.unsigned-ipa.result == 'cancelled'
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode
+        run: xcodebuild -version && xcode-select -p
+      - name: Package unsigned IPA
+        run: bash scripts/package-unsigned-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GitHubMobile-unsigned-ipa-intel-host
+          path: build/GitHubMobile-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

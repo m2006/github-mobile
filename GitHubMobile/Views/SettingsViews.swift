@@ -1,0 +1,352 @@
+import SwiftUI
+import LanCore
+
+struct SettingsView: View {
+    @EnvironmentObject private var app: AppModel
+    @EnvironmentObject private var mirrors: MirrorSettings
+    @State private var checking = false
+    @State private var checkNote = ""
+    @State private var confirmSignOut = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                account
+                connection
+                NavigationLink { MirrorSettingsView() } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("镜像与线路").font(.headline).foregroundStyle(LanTheme.text)
+                            Text("\(mirrors.endpoints.filter(\.enabled).count) 条启用 · 可排序、测试、增删")
+                                .font(.subheadline)
+                                .foregroundStyle(LanTheme.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(LanTheme.tertiary)
+                    }
+                    .lanCard()
+                }
+                .buttonStyle(.plain)
+                about
+                Button("退出登录") { confirmSignOut = true }
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(LanTheme.danger)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+            }
+            .padding(16)
+        }
+        .lanScreen()
+        .navigationTitle("设置")
+        .navigationBarTitleDisplayMode(.large)
+        .confirmationDialog("令牌会从这台手机的钥匙串里删除。", isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button("退出", role: .destructive) { app.signOut() }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    private var account: some View {
+        HStack(spacing: 12) {
+            AvatarView(url: app.user?.avatarUrl, name: app.user?.login ?? "我", size: 52)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(app.user?.name?.isEmpty == false ? app.user?.name ?? "" : (app.user?.login ?? "已登录"))
+                    .font(.title3.weight(.bold))
+                Text("@\(app.user?.login ?? "")")
+                    .font(.subheadline)
+                    .foregroundStyle(LanTheme.secondary)
+                if let bio = app.user?.bio, !bio.isEmpty {
+                    Text(bio).font(.footnote).foregroundStyle(LanTheme.tertiary).lineLimit(2)
+                }
+            }
+            Spacer()
+        }
+        .lanCard(padding: 16, radius: 22)
+    }
+
+    private var connection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionLabel(text: "当前线路")
+            statusRow(
+                title: "登录接口",
+                value: mirrors.authEndpoint?.name ?? "官方 GitHub",
+                detail: authDetail,
+                danger: mirrors.authEndpoint?.trust == .thirdParty
+            )
+            statusRow(
+                title: "公开文件",
+                value: mirrors.publicEndpoint?.name ?? "官方 GitHub",
+                detail: publicDetail,
+                danger: false
+            )
+            if let remaining = mirrors.rateRemaining, let limit = mirrors.rateLimit {
+                statusRow(title: "速率剩余", value: "\(remaining) / \(limit)", detail: rateDetail, danger: false)
+            }
+            Toggle("连得上时总是先试官方", isOn: $mirrors.preferOfficialFirst)
+                .tint(LanTheme.accent)
+            HStack {
+                Text("超时 \(Int(mirrors.timeoutSeconds)) 秒")
+                    .font(.subheadline)
+                    .foregroundStyle(LanTheme.secondary)
+                Slider(value: $mirrors.timeoutSeconds, in: 5...25, step: 1)
+                    .tint(LanTheme.accent)
+            }
+            Button(checking ? "检测中" : "重新检测") { Task { await refresh() } }
+                .buttonStyle(QuietButtonStyle())
+                .disabled(checking)
+            Button("清除冷却，下次先试官方") { mirrors.clearCooldowns(); app.flash("已清除冷却") }
+                .font(.footnote.weight(.semibold))
+            if !checkNote.isEmpty {
+                Text(checkNote).font(.footnote).foregroundStyle(LanTheme.secondary)
+            }
+        }
+        .lanCard()
+    }
+
+    private var authDetail: String {
+        if mirrors.authEndpoint?.trust == .thirdParty {
+            return "令牌会经过这条镜像。上次成功 \(lanRelative(mirrors.lastAuthSuccess))"
+        }
+        if let error = mirrors.lastAuthError, mirrors.lastAuthSuccess == nil {
+            return error
+        }
+        return "令牌只发给 GitHub。上次成功 \(lanRelative(mirrors.lastAuthSuccess))"
+    }
+
+    private var publicDetail: String {
+        if let error = mirrors.lastPublicError, mirrors.lastPublicSuccess == nil { return error }
+        return "上次成功 \(lanRelative(mirrors.lastPublicSuccess))"
+    }
+
+    private var rateDetail: String {
+        guard let reset = mirrors.rateReset else { return "官方 API 的剩余额度" }
+        return "大约 \(lanRelative(reset)) 重置"
+    }
+
+    private func statusRow(title: String, value: String, detail: String, danger: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.caption).foregroundStyle(LanTheme.tertiary)
+            Text(value).font(.body.weight(.semibold)).foregroundStyle(danger ? LanTheme.danger : LanTheme.text)
+            Text(detail).font(.caption).foregroundStyle(danger ? LanTheme.danger : LanTheme.secondary)
+        }
+    }
+
+    private var about: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("澜GitHub").font(.headline)
+            Text("版本 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0")（\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1")）")
+                .font(.subheadline)
+                .foregroundStyle(LanTheme.secondary)
+            Text("只使用 GitHub 官方 REST API。语法颜色是手机上的轻量着色，不是完整语言服务。一次提交一个文件。没有通知、Actions、Wiki 和行内评审。")
+                .font(.footnote)
+                .foregroundStyle(LanTheme.tertiary)
+        }
+        .lanCard()
+    }
+
+    private func refresh() async {
+        checking = true
+        defer { checking = false }
+        checkNote = await app.client.refreshRoutes()
+    }
+}
+
+struct MirrorSettingsView: View {
+    @EnvironmentObject private var mirrors: MirrorSettings
+    @State private var editing: MirrorEndpoint?
+    @State private var creating = false
+
+    var body: some View {
+        List {
+            Section {
+                Text("按顺序尝试。一条超时或返回代理错误页，就换下一条，并记住刚才成功的那条。官方 API 失败和公开文件失败分开记，所以 raw 被墙时，登录仍然先试官方。第三方默认不接收令牌。")
+                    .font(.footnote)
+                    .foregroundStyle(LanTheme.secondary)
+                    .listRowBackground(Color.clear)
+            }
+            Section {
+                ForEach(mirrors.endpoints) { endpoint in
+                    Button { editing = endpoint } label: { MirrorRow(endpoint: endpoint) }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+                .onMove { mirrors.move(from: $0, to: $1) }
+                .onDelete { mirrors.delete(at: $0) }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .lanScreen()
+        .navigationTitle("镜像")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) { EditButton() }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { creating = true } label: { Image(systemName: "plus") }
+            }
+        }
+        .sheet(item: $editing) { endpoint in
+            NavigationStack { MirrorEditSheet(endpoint: endpoint) }
+        }
+        .sheet(isPresented: $creating) {
+            NavigationStack {
+                MirrorEditSheet(endpoint: MirrorEndpoint(
+                    id: UUID(),
+                    name: "",
+                    prefix: "https://",
+                    enabled: true,
+                    allowAuthorization: false,
+                    trust: .thirdParty,
+                    note: ""
+                ))
+            }
+        }
+    }
+}
+
+struct MirrorRow: View {
+    var endpoint: MirrorEndpoint
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(endpoint.name.isEmpty ? "未命名" : endpoint.name)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(LanTheme.text)
+                    if !endpoint.enabled { Pill(text: "停用", color: LanTheme.tertiary) }
+                    if endpoint.trust == .thirdParty && endpoint.allowAuthorization {
+                        Pill(text: "可收令牌", color: LanTheme.danger)
+                    }
+                }
+                Text(endpoint.trust == .official ? "api.github.com · github.com" : endpoint.prefix)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(LanTheme.secondary)
+                    .lineLimit(2)
+            }
+            Spacer()
+            Image(systemName: "line.3.horizontal").foregroundStyle(LanTheme.tertiary)
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+struct MirrorEditSheet: View {
+    @EnvironmentObject private var app: AppModel
+    @EnvironmentObject private var mirrors: MirrorSettings
+    @Environment(\.dismiss) private var dismiss
+    @State var endpoint: MirrorEndpoint
+    @State private var report: ProbeReport?
+    @State private var testing = false
+    @State private var error = ""
+    @State private var confirmToken = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                labeled("名称") {
+                    TextField("例如 我的反代", text: $endpoint.name)
+                }
+                if endpoint.trust == .official {
+                    Text(endpoint.note).font(.footnote).foregroundStyle(LanTheme.secondary)
+                    Toggle("启用官方线路", isOn: $endpoint.enabled).tint(LanTheme.accent)
+                } else {
+                    labeled("前缀") {
+                        TextField("https://example.com", text: $endpoint.prefix)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.system(.body, design: .monospaced))
+                    }
+                    Text("用法是 前缀 + / + 完整的 https://github.com/... 地址。不要在前缀里写令牌。")
+                        .font(.footnote)
+                        .foregroundStyle(LanTheme.tertiary)
+                    Toggle("启用", isOn: $endpoint.enabled).tint(LanTheme.accent)
+                    Toggle("允许把令牌发给这个镜像", isOn: Binding(
+                        get: { endpoint.allowAuthorization },
+                        set: { newValue in
+                            if newValue { confirmToken = true }
+                            else { endpoint.allowAuthorization = false }
+                        }
+                    ))
+                    .tint(LanTheme.danger)
+                    Text("关闭时，这条镜像只参与公开文件、头像和克隆地址。登录、私有仓库、提交代码都不会带上 Authorization。")
+                        .font(.footnote)
+                        .foregroundStyle(LanTheme.secondary)
+                    if !endpoint.note.isEmpty {
+                        Text(endpoint.note).font(.footnote).foregroundStyle(LanTheme.tertiary)
+                    }
+                }
+                Button(testing ? "测试中" : "测试这条线路") { Task { await test() } }
+                    .buttonStyle(QuietButtonStyle())
+                    .disabled(testing)
+                Text("测试只拉一个公开文件和 api.github.com/zen，不发送令牌。")
+                    .font(.caption)
+                    .foregroundStyle(LanTheme.tertiary)
+                if let report {
+                    Text("公开文件：\(report.file.ok ? "通过" : "未通过") · \(report.file.detail)")
+                        .font(.footnote)
+                        .foregroundStyle(report.file.ok ? LanTheme.green : LanTheme.danger)
+                    Text("公开 API：\(report.api.ok ? "通过" : "未通过") · \(report.api.detail)")
+                        .font(.footnote)
+                        .foregroundStyle(report.api.ok ? LanTheme.green : LanTheme.star)
+                }
+                if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(LanTheme.danger) }
+                Button("保存") { save() }
+                    .buttonStyle(PrimaryButtonStyle())
+            }
+            .padding(20)
+        }
+        .lanScreen()
+        .navigationTitle(endpoint.trust == .official ? "官方线路" : "编辑镜像")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+        .confirmationDialog("这个镜像将能看到你的令牌", isPresented: $confirmToken, titleVisibility: .visible) {
+            Button("我信任它，允许发送", role: .destructive) { endpoint.allowAuthorization = true }
+            Button("取消", role: .cancel) { endpoint.allowAuthorization = false }
+        } message: {
+            Text("对方可以读取令牌，并用它操作你的 GitHub 账号。只在你亲自运营或完全信任时打开。公开加速不需要这一项。")
+        }
+    }
+
+    private func labeled<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(LanTheme.tertiary)
+            content()
+                .padding(12)
+                .background(LanTheme.card)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+    }
+
+    private func test() async {
+        testing = true
+        defer { testing = false }
+        var candidate = endpoint
+        if candidate.trust == .thirdParty {
+            guard let prefix = PrefixRule.normalize(candidate.prefix) else {
+                error = "前缀需要是不带账号密码的 https 地址，而且不能是 GitHub 自己的域名。"
+                return
+            }
+            candidate.prefix = prefix
+            endpoint.prefix = prefix
+        }
+        error = ""
+        report = await app.client.probe(endpoint: candidate)
+    }
+
+    private func save() {
+        var next = endpoint
+        next.name = next.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if next.name.isEmpty { next.name = next.trust == .official ? "官方 GitHub" : "镜像" }
+        if next.trust == .thirdParty {
+            guard let prefix = PrefixRule.normalize(next.prefix) else {
+                error = "前缀需要是不带账号密码的 https 地址，而且不能是 GitHub 自己的域名。"
+                return
+            }
+            next.prefix = prefix
+        } else {
+            next.prefix = ""
+            next.allowAuthorization = true
+        }
+        mirrors.upsert(next)
+        dismiss()
+    }
+}

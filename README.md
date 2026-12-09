@@ -1,0 +1,75 @@
+# 澜GitHub
+
+给 iPhone 用的 GitHub 客户端。界面是简体中文，安装包是未签名 IPA，用你自己的证书或签名工具装到手机上。
+
+可执行文件名是 `GitHubMobile`（纯 ASCII）。主屏幕上显示的名字是 **澜GitHub**。版本 **1.0.0**（构建号 1）。Bundle ID：`app.lan.githubmobile`。系统要求 iOS 17。
+
+## 能做什么
+
+- 用你自己的 GitHub 个人访问令牌登录。令牌只写进这台手机的钥匙串，工程里没有任何写死的令牌。
+- 仓库：我的仓库、星标、搜索、新建、改简介、星标、派生。
+- 分支、提交记录、README。
+- 议题：列表、新建、评论、关闭和重新打开。
+- 合并请求：列表、查看、评论、新建、合并（合并前会再确认一次）。
+- 代码：按目录浏览，带行号的浅色语法着色，编辑或新建一个文件，通过官方 Contents API 提交到当前分支或新建分支。
+- 线路：官方 GitHub 优先。失败或超时就按你排的顺序试下一条，并记住刚才成功的那条。官方 API 和公开文件的失败分开记，所以 raw 被墙时，登录仍然先试官方。
+
+## 令牌和镜像
+
+登录、私有仓库、改文件、议题和合并请求默认只请求 `api.github.com`，`Authorization` 不会发给第三方。
+
+公开文件、头像和克隆地址可以走前缀镜像，请求里不带令牌。克隆地址也不会把令牌拼进 URL。
+
+每条第三方镜像都有「允许把令牌发给这个镜像」。默认关闭。打开前会再确认一次：对方能看见令牌，也能用它操作你的 GitHub。只在你亲自运营或完全信任时打开。
+
+重定向也不会把令牌带到另一个域名。官方地址之间的跳转可以保留令牌；从镜像跳到别处时会拿掉 `Authorization`。
+
+Classic 令牌勾选 `repo` 和 `read:user`。细粒度令牌给 Contents、Issues、Pull requests、Metadata；要新建仓库再加 Administration。星标接口对细粒度令牌不一定开放。
+
+## 默认镜像，以及这次实际测了什么
+
+默认列表可以增删、排序、停用和测试。测试只请求公开文件和 `https://api.github.com/zen`，不发送令牌。
+
+2026-12-09 在这台构建机器（不是中国大陆网络）上，对 `github/gitignore` 的 `Swift.gitignore` 做了核对：
+
+| 前缀 | 公开 raw | 公开 API `/zen` |
+| --- | --- | --- |
+| 官方 | 200，内容正确 | 主机有响应。这次无令牌请求得到 403 rate limit，不能说明登录会失败 |
+| `https://gh-proxy.com` | 200，内容正确 | 200，返回了 zen 原文 |
+| `https://ghfast.top` | 200，内容正确 | 403 |
+| `https://gh.nxnow.top` | 200，内容正确 | 403 |
+| `https://gh.qninq.cn` | 200，内容正确，比前几个慢 | 403 |
+
+同日一份上海每日检测页写道：当天上海直连 `github.com` 和 `raw.githubusercontent.com` 打不开，`api.github.com` 可以打开，并把 `gh.qninq.cn` 写进可用示例。这里没有在大陆网络复测，所以不把「国内可用」写成事实。
+
+下面这些在同一次探测里没有返回预期文件，所以没有放进默认列表：`ghproxy.net`（TLS 超时）、`mirror.ghproxy.com`（DNS 失败）、`ghproxy.com`（打开的是首页）、`ghproxy.link`（200 但是发布页 HTML）、`ghproxy.cfd`（跳到无关站点）。
+
+jsDelivr 能取到同一个 gitignore，但它不是「原 URL 前面加前缀」，所以没有塞进这条线路列表。
+
+## 还没有的功能
+
+- 不是完整 Git：没有本地克隆、合并冲突处理，一次提交一个文件，单文件大约限制在 700KB。
+- 没有 OAuth，只用个人访问令牌。
+- 没有通知、Actions、Wiki、Projects、代码搜索、行内评审意见。
+- 语法颜色是按行的轻量着色，不是语言服务。
+- 只做了 iPhone 尺寸，没有单独的 iPad 布局。
+
+## 安装未签名 IPA
+
+仓库里的工作流会在 `macos-15` 上打未签名 IPA。arm64 托管 runner 如果排队后被取消，同一工作流会再在 `macos-15-intel` 上打一次。手机上的二进制仍然是 iOS arm64，和主机是不是 Intel 无关。
+
+产物是 Actions artifact：`GitHubMobile-unsigned-ipa`。自己在 Mac 上也可以：
+
+```bash
+bash scripts/package-unsigned-ipa.sh
+```
+
+输出在 `build/GitHubMobile-unsigned.ipa`。用 Sideloadly、轻松签、Feather 或 TrollStore 配上你自己的签名再安装。不要把令牌发给代签的人。
+
+## 测试
+
+路由、令牌是否附带、重定向和 JSON 解码在 `LanCore` 里，不依赖 iOS：
+
+```bash
+swift test --package-path LanCore
+```
