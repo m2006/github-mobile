@@ -726,7 +726,7 @@ struct ReadmeView: View {
                 if let data = try? await app.client.publicRaw(owner: repo.owner.login, name: repo.name, ref: branch, path: name),
                    let text = String(data: data, encoding: .utf8), !text.isEmpty {
                     fallback = text
-                    error = ""
+                    self.error = ""
                     return
                 }
             }
