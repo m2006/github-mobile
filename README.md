@@ -2,11 +2,12 @@
 
 给 iPhone 用的 GitHub 客户端。界面是简体中文，安装包是未签名 IPA，用你自己的证书或签名工具装到手机上。
 
-可执行文件名是 `GitHubMobile`（纯 ASCII）。主屏幕上显示的名字是 **澜GitHub**。版本 **1.0.0**（构建号 1）。Bundle ID：`app.lan.githubmobile`。系统要求 iOS 17。
+可执行文件名是 `GitHubMobile`（纯 ASCII）。主屏幕上显示的名字是 **澜GitHub**。版本 **1.0.1**（构建号 2）。Bundle ID：`app.lan.githubmobile`。系统要求 iOS 17。
 
 ## 能做什么
 
-- 用你自己的 GitHub 个人访问令牌登录。令牌只写进这台手机的钥匙串，工程里没有任何写死的令牌。
+- 不登录就能搜索公开仓库，并查看代码和 README。这些请求不带令牌，可以走镜像。
+- 令牌是可选项，只在设置里粘贴一个已经有的个人访问令牌。令牌只写进这台手机的钥匙串。应用里没有邮箱密码框，也不会打开 GitHub 网页来登录。
 - 仓库：我的仓库、星标、搜索、新建、改简介、星标、派生。
 - 分支、提交记录、README。
 - 议题：列表、新建、评论、关闭和重新打开。
@@ -24,7 +25,9 @@
 
 重定向也不会把令牌带到另一个域名。官方地址之间的跳转可以保留令牌；从镜像跳到别处时会拿掉 `Authorization`。
 
-Classic 令牌勾选 `repo` 和 `read:user`。细粒度令牌给 Contents、Issues、Pull requests、Metadata；要新建仓库再加 Administration。星标接口对细粒度令牌不一定开放。
+没有令牌时不能：列出我的仓库和星标、打开私有仓库、新建仓库、改简介、星标、派生、提交或删除文件、发议题和合并请求。这些操作会直接说明需要令牌。
+
+如果你已经有令牌：Classic 勾选 `repo` 和 `read:user`。细粒度给 Contents、Issues、Pull requests、Metadata；要新建仓库再加 Administration。星标接口对细粒度令牌不一定开放。
 
 ## 默认镜像，以及这次实际测了什么
 

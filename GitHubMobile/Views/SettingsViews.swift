@@ -7,11 +7,16 @@ struct SettingsView: View {
     @State private var checking = false
     @State private var checkNote = ""
     @State private var confirmSignOut = false
+    @State private var token = ""
+    @State private var revealToken = false
+    @State private var savingToken = false
+    @State private var tokenError = ""
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 account
+                if !app.tokenSaved { tokenCard }
                 connection
                 NavigationLink { MirrorSettingsView() } label: {
                     HStack {
@@ -28,11 +33,13 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
                 about
-                Button("退出登录") { confirmSignOut = true }
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(LanTheme.danger)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
+                if app.tokenSaved {
+                    Button("退出登录") { confirmSignOut = true }
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(LanTheme.danger)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                }
             }
             .padding(16)
         }
@@ -47,20 +54,58 @@ struct SettingsView: View {
 
     private var account: some View {
         HStack(spacing: 12) {
-            AvatarView(url: app.user?.avatarUrl, name: app.user?.login ?? "我", size: 52)
+            AvatarView(url: app.user?.avatarUrl, name: app.user?.login ?? "客", size: 52)
             VStack(alignment: .leading, spacing: 4) {
-                Text(app.user?.name?.isEmpty == false ? app.user?.name ?? "" : (app.user?.login ?? "已登录"))
+                Text(app.tokenSaved ? (app.user?.name?.isEmpty == false ? app.user?.name ?? "" : (app.user?.login ?? "已登录")) : "未登录")
                     .font(.title3.weight(.bold))
-                Text("@\(app.user?.login ?? "")")
+                Text(app.tokenSaved ? "@\(app.user?.login ?? "")" : "可以搜索和查看公开仓库")
                     .font(.subheadline)
                     .foregroundStyle(LanTheme.secondary)
-                if let bio = app.user?.bio, !bio.isEmpty {
+                if let bio = app.user?.bio, !bio.isEmpty, app.tokenSaved {
                     Text(bio).font(.footnote).foregroundStyle(LanTheme.tertiary).lineLimit(2)
                 }
             }
             Spacer()
         }
         .lanCard(padding: 16, radius: 22)
+    }
+
+    private var tokenCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("已有令牌")
+                .font(.headline)
+            Text("只有改自己的仓库、看私有仓库时才需要。把已经拿到的个人访问令牌粘贴在这里，它只进这台手机的钥匙串。这里不填邮箱和密码，也不会打开 GitHub 网页。")
+                .font(.footnote)
+                .foregroundStyle(LanTheme.secondary)
+            HStack {
+                Group {
+                    if revealToken {
+                        TextField("个人访问令牌", text: $token)
+                    } else {
+                        SecureField("个人访问令牌", text: $token)
+                    }
+                }
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.system(.body, design: .monospaced))
+                Button { revealToken.toggle() } label: {
+                    Image(systemName: revealToken ? "eye.slash" : "eye")
+                        .foregroundStyle(LanTheme.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            if !tokenError.isEmpty {
+                Text(tokenError).font(.footnote).foregroundStyle(LanTheme.danger)
+            }
+            Button {
+                Task { await saveToken() }
+            } label: {
+                if savingToken { ProgressView().tint(LanTheme.accentInk) } else { Text("保存令牌") }
+            }
+            .buttonStyle(PrimaryButtonStyle(enabled: !savingToken && token.count >= 20))
+            .disabled(savingToken || token.count < 20)
+        }
+        .lanCard()
     }
 
     private var connection: some View {
@@ -136,11 +181,24 @@ struct SettingsView: View {
             Text("版本 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0")（\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1")）")
                 .font(.subheadline)
                 .foregroundStyle(LanTheme.secondary)
-            Text("只使用 GitHub 官方 REST API。语法颜色是手机上的轻量着色，不是完整语言服务。一次提交一个文件。没有通知、Actions、Wiki 和行内评审。")
+            Text("不登录可以搜索公开仓库、看代码和 README。令牌只用于私有仓库和写入。只使用 GitHub 官方 REST API。语法颜色是手机上的轻量着色。一次提交一个文件。")
                 .font(.footnote)
                 .foregroundStyle(LanTheme.tertiary)
         }
         .lanCard()
+    }
+
+    private func saveToken() async {
+        savingToken = true
+        tokenError = ""
+        defer { savingToken = false }
+        do {
+            try await app.signIn(token)
+            token = ""
+            app.flash("令牌已放进钥匙串")
+        } catch {
+            tokenError = lanMessage(error)
+        }
     }
 
     private func refresh() async {

@@ -46,11 +46,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            if app.tokenSaved {
-                MainShell()
-            } else {
-                LoginView()
-            }
+            MainShell()
             if let banner = app.banner {
                 Text(banner)
                     .font(.subheadline.weight(.semibold))

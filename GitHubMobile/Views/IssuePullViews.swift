@@ -38,7 +38,9 @@ struct IssueListView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { creating = true } label: { Image(systemName: "plus") }
+                Button {
+                    if app.requireToken() { creating = true }
+                } label: { Image(systemName: "plus") }
             }
         }
         .task(id: state) { await load() }
@@ -130,7 +132,10 @@ struct IssueDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(shown.state == "open" ? "关闭" : "重新打开") { Task { await toggle() } }
+                Button(shown.state == "open" ? "关闭" : "重新打开") {
+                    guard app.requireToken() else { return }
+                    Task { await toggle() }
+                }
             }
         }
         .task { await load() }
@@ -162,6 +167,7 @@ struct IssueDetailView: View {
     }
 
     private func send() async {
+        guard app.requireToken() else { return }
         let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return }
         busy = true
@@ -176,6 +182,7 @@ struct IssueDetailView: View {
     }
 
     private func toggle() async {
+        guard app.requireToken() else { return }
         let next = shown.state == "open" ? "closed" : "open"
         do {
             issue = try await app.client.setIssueState(owner: repo.owner.login, name: repo.name, number: number, state: next)
@@ -226,6 +233,7 @@ struct NewIssueSheet: View {
     }
 
     private func create() async {
+        guard app.requireToken() else { return }
         busy = true
         defer { busy = false }
         do {
@@ -285,7 +293,13 @@ struct PullListView: View {
         .lanScreen()
         .navigationTitle("合并请求")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { creating = true } label: { Image(systemName: "plus") } } }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    if app.requireToken() { creating = true }
+                } label: { Image(systemName: "plus") }
+            }
+        }
         .task(id: state) { await load() }
         .refreshable { await load() }
         .sheet(isPresented: $creating) { NewPullSheet(repo: repo) { Task { await load() } } }
@@ -387,6 +401,7 @@ struct PullDetailView: View {
     }
 
     private func send() async {
+        guard app.requireToken() else { return }
         let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return }
         do {
@@ -399,6 +414,7 @@ struct PullDetailView: View {
     }
 
     private func merge() async {
+        guard app.requireToken() else { return }
         do {
             try await app.client.mergePull(owner: repo.owner.login, name: repo.name, number: number)
             app.flash("已合并")
@@ -478,6 +494,7 @@ struct NewPullSheet: View {
     }
 
     private func create() async {
+        guard app.requireToken() else { return }
         busy = true
         defer { busy = false }
         do {

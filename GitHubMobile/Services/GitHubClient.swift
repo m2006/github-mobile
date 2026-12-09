@@ -43,7 +43,7 @@ enum GitHubClientError: LocalizedError {
         case .badURL:
             return "地址无法使用"
         case .notSignedIn:
-            return "还没有登录"
+            return "这个操作需要令牌。公开仓库的代码和 README 不用登录也能看。"
         case .noRoute:
             return "没有可用线路。登录和改仓库默认只走 GitHub 官方。若官方 API 完全连不上，只能在你明确允许之后，才把令牌发给某个镜像。"
         case .unauthorized(let detail):
@@ -94,6 +94,8 @@ final class GitHubClient {
 
     func currentUser() async throws -> GHUser { try await get("/user") }
 
+    private var hasToken: Bool { tokenBox.token?.isEmpty == false }
+
     func listRepos(page: Int) async throws -> ListPage<GHRepo> {
         let (items, next): ([GHRepo], Int?) = try await fetchPage("/user/repos", query: [
             URLQueryItem(name: "per_page", value: "50"),
@@ -115,7 +117,7 @@ final class GitHubClient {
     }
 
     func searchRepos(query: String, page: Int) async throws -> RepoSearchPage {
-        let (payload, next): (GHRepoSearch, Int?) = try await fetchPage("/search/repositories", query: [
+        let (payload, next): (GHRepoSearch, Int?) = try await fetchPage("/search/repositories", authenticated: hasToken, query: [
             URLQueryItem(name: "q", value: query),
             URLQueryItem(name: "per_page", value: "30"),
             URLQueryItem(name: "page", value: String(page))
@@ -124,7 +126,7 @@ final class GitHubClient {
     }
 
     func repo(owner: String, name: String) async throws -> GHRepo {
-        try await get(repoPath(owner, name))
+        try await get(repoPath(owner, name), authenticated: hasToken)
     }
 
     func updateDescription(owner: String, name: String, description: String) async throws -> GHRepo {
@@ -151,11 +153,11 @@ final class GitHubClient {
     }
 
     func branches(owner: String, name: String) async throws -> [GHBranch] {
-        try await get(repoPath(owner, name, extra: "/branches"), query: [URLQueryItem(name: "per_page", value: "100")])
+        try await get(repoPath(owner, name, extra: "/branches"), query: [URLQueryItem(name: "per_page", value: "100")], authenticated: hasToken)
     }
 
     func commits(owner: String, name: String, sha: String, page: Int) async throws -> ListPage<GHCommit> {
-        let (items, next): ([GHCommit], Int?) = try await fetchPage(repoPath(owner, name, extra: "/commits"), query: [
+        let (items, next): ([GHCommit], Int?) = try await fetchPage(repoPath(owner, name, extra: "/commits"), authenticated: hasToken, query: [
             URLQueryItem(name: "sha", value: sha),
             URLQueryItem(name: "per_page", value: "30"),
             URLQueryItem(name: "page", value: String(page))
@@ -164,7 +166,7 @@ final class GitHubClient {
     }
 
     func commit(owner: String, name: String, sha: String) async throws -> GHCommit {
-        try await get(repoPath(owner, name, extra: "/commits/\(sha)"))
+        try await get(repoPath(owner, name, extra: "/commits/\(sha)"), authenticated: hasToken)
     }
 
     func branchSHA(owner: String, name: String, branch: String) async throws -> String {
@@ -178,11 +180,11 @@ final class GitHubClient {
     }
 
     func readme(owner: String, name: String, ref: String) async throws -> GHContent {
-        try await get(repoPath(owner, name, extra: "/readme"), query: [URLQueryItem(name: "ref", value: ref)])
+        try await get(repoPath(owner, name, extra: "/readme"), query: [URLQueryItem(name: "ref", value: ref)], authenticated: hasToken)
     }
 
     func issues(owner: String, name: String, state: String, page: Int) async throws -> ListPage<GHIssue> {
-        let (items, next): ([GHIssue], Int?) = try await fetchPage(repoPath(owner, name, extra: "/issues"), query: [
+        let (items, next): ([GHIssue], Int?) = try await fetchPage(repoPath(owner, name, extra: "/issues"), authenticated: hasToken, query: [
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "per_page", value: "30"),
             URLQueryItem(name: "page", value: String(page))
@@ -191,7 +193,7 @@ final class GitHubClient {
     }
 
     func issue(owner: String, name: String, number: Int) async throws -> GHIssue {
-        try await get(repoPath(owner, name, extra: "/issues/\(number)"))
+        try await get(repoPath(owner, name, extra: "/issues/\(number)"), authenticated: hasToken)
     }
 
     func createIssue(owner: String, name: String, title: String, body: String) async throws -> GHIssue {
@@ -203,7 +205,7 @@ final class GitHubClient {
     }
 
     func comments(owner: String, name: String, number: Int) async throws -> [GHComment] {
-        try await get(repoPath(owner, name, extra: "/issues/\(number)/comments"), query: [URLQueryItem(name: "per_page", value: "100")])
+        try await get(repoPath(owner, name, extra: "/issues/\(number)/comments"), query: [URLQueryItem(name: "per_page", value: "100")], authenticated: hasToken)
     }
 
     func addComment(owner: String, name: String, number: Int, body: String) async throws -> GHComment {
@@ -211,7 +213,7 @@ final class GitHubClient {
     }
 
     func pulls(owner: String, name: String, state: String, page: Int) async throws -> ListPage<GHPull> {
-        let (items, next): ([GHPull], Int?) = try await fetchPage(repoPath(owner, name, extra: "/pulls"), query: [
+        let (items, next): ([GHPull], Int?) = try await fetchPage(repoPath(owner, name, extra: "/pulls"), authenticated: hasToken, query: [
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "per_page", value: "30"),
             URLQueryItem(name: "page", value: String(page))
@@ -220,11 +222,11 @@ final class GitHubClient {
     }
 
     func pull(owner: String, name: String, number: Int) async throws -> GHPull {
-        try await get(repoPath(owner, name, extra: "/pulls/\(number)"))
+        try await get(repoPath(owner, name, extra: "/pulls/\(number)"), authenticated: hasToken)
     }
 
     func pullFiles(owner: String, name: String, number: Int) async throws -> [GHPullFile] {
-        try await get(repoPath(owner, name, extra: "/pulls/\(number)/files"), query: [URLQueryItem(name: "per_page", value: "100")])
+        try await get(repoPath(owner, name, extra: "/pulls/\(number)/files"), query: [URLQueryItem(name: "per_page", value: "100")], authenticated: hasToken)
     }
 
     func createPull(owner: String, name: String, title: String, head: String, base: String, body: String) async throws -> GHPull {
@@ -246,7 +248,7 @@ final class GitHubClient {
 
     func contents(owner: String, name: String, path: String, ref: String) async throws -> ContentsPayload {
         let extra = path.isEmpty ? "/contents" : "/contents/\(path)"
-        let result = try await request(repoPath(owner, name, extra: extra), method: "GET", query: [URLQueryItem(name: "ref", value: ref)])
+        let result = try await request(repoPath(owner, name, extra: extra), method: "GET", query: [URLQueryItem(name: "ref", value: ref)], authenticated: hasToken)
         try throwIfBad(result)
         return try ContentsPayload.decode(result.data, decoder: decoder)
     }
@@ -337,15 +339,15 @@ final class GitHubClient {
         }
     }
 
-    private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
-        let result = try await request(path, method: "GET", query: query)
+    private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], authenticated: Bool = true) async throws -> T {
+        let result = try await request(path, method: "GET", query: query, authenticated: authenticated)
         try throwIfBad(result)
         do { return try decoder.decode(T.self, from: result.data) }
         catch { throw GitHubClientError.http(result.status, "响应无法解析") }
     }
 
-    private func fetchPage<T: Decodable>(_ path: String, query: [URLQueryItem]) async throws -> (T, Int?) {
-        let result = try await request(path, method: "GET", query: query)
+    private func fetchPage<T: Decodable>(_ path: String, authenticated: Bool = true, query: [URLQueryItem]) async throws -> (T, Int?) {
+        let result = try await request(path, method: "GET", query: query, authenticated: authenticated)
         try throwIfBad(result)
         let next = LinkHeader.nextPage(from: result.response.value(forHTTPHeaderField: "Link"))
         do { return (try decoder.decode(T.self, from: result.data), next) }
@@ -370,6 +372,7 @@ final class GitHubClient {
         _ path: String,
         method: String,
         query: [URLQueryItem] = [],
+        authenticated: Bool = true,
         json: [String: String]? = nil,
         encoded: (any Encodable)? = nil
     ) async throws -> Performed {
@@ -381,7 +384,7 @@ final class GitHubClient {
         } else {
             body = nil
         }
-        return try await request(url: try apiURL(path, query: query), method: method, authenticated: true, jsonAPI: true, body: body)
+        return try await request(url: try apiURL(path, query: query), method: method, authenticated: authenticated, jsonAPI: true, body: body)
     }
 
     private func request(url: URL, method: String, authenticated: Bool, jsonAPI: Bool, body: Data?) async throws -> Performed {

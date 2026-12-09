@@ -32,26 +32,34 @@ struct RepoListView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 connectionChip
-                searchField
+                if !(source == .starred && !app.tokenSaved) {
+                    searchField
+                }
                 if searching {
                     HStack {
-                        Text(remote.isEmpty && !loading ? "没有匹配的仓库" : "GitHub 搜索")
+                        Text(remote.isEmpty && !loading ? "没有匹配的公开仓库" : "公开仓库")
                             .font(.subheadline)
                             .foregroundStyle(LanTheme.secondary)
                         Spacer()
-                        Button("回到我的仓库") {
+                        Button(app.tokenSaved ? "回到我的仓库" : "清空") {
                             searching = false
                             remote = []
+                            query = ""
                         }
                         .font(.subheadline.weight(.semibold))
                     }
                 }
-                if loading && shown.isEmpty {
+                if source == .starred && !app.tokenSaved {
+                    StatusBlock(title: "星标需要令牌", message: "没有保存令牌。公开仓库可以在「仓库」里搜索，代码和 README 不用登录。")
+                } else if loading && shown.isEmpty {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                 } else if !error.isEmpty && shown.isEmpty {
                     StatusBlock(title: "没有加载出来", message: error) { Task { await reload() } }
                 } else if shown.isEmpty {
-                    StatusBlock(title: source == .mine ? "还没有仓库" : "还没有星标", message: source == .mine ? "点右上角新建一个，或换个关键词。" : "在仓库页点星标后会出现在这里。")
+                    StatusBlock(
+                        title: guestMine ? "搜索公开仓库" : (source == .mine ? "还没有仓库" : "还没有星标"),
+                        message: guestMine ? "不用登录。输入名字后搜索，可以看公开的代码和 README。我的仓库、私有仓库和提交修改需要令牌。" : (source == .mine ? "点右上角新建一个，或换个关键词。" : "在仓库页点星标后会出现在这里。")
+                    )
                 } else {
                     ForEach(shown) { repo in
                         NavigationLink { RepoDetailView(preview: repo) } label: { RepoCard(repo: repo) }
@@ -68,30 +76,49 @@ struct RepoListView: View {
             .padding(.bottom, 28)
         }
         .lanScreen()
-        .navigationTitle(source == .mine ? "仓库" : "星标")
+        .navigationTitle(guestMine ? "公开仓库" : (source == .mine ? "仓库" : "星标"))
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             if source == .mine {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showCreate = true } label: { Image(systemName: "plus") }
+                    Button {
+                        if app.requireToken() { showCreate = true }
+                    } label: { Image(systemName: "plus") }
                 }
             }
         }
-        .refreshable { await reload() }
-        .task { if repos.isEmpty { await reload() } }
+        .refreshable {
+            if guestMine {
+                if searching { await search() }
+            } else {
+                await reload()
+            }
+        }
+        .task {
+            guard app.tokenSaved, repos.isEmpty else { return }
+            await reload()
+        }
+        .onChange(of: app.tokenSaved) { _, signedIn in
+            if signedIn { Task { await reload() } }
+        }
         .sheet(isPresented: $showCreate) {
             CreateRepoSheet { Task { await reload() } }
         }
     }
 
+    private var guestMine: Bool { source == .mine && !app.tokenSaved }
+
     private var connectionChip: some View {
-        let endpoint = mirrors.authEndpoint
+        let endpoint = app.tokenSaved ? mirrors.authEndpoint : mirrors.publicEndpoint
         let cooling = (mirrors.apiCooldownUntil ?? .distantPast) > Date()
+        let text = app.tokenSaved
+            ? (cooling ? "官方 API 刚才失败，90 秒内改文件仍会再试官方" : "登录走 \(endpoint?.name ?? "官方 GitHub")")
+            : "未登录。公开内容按镜像顺序读取，不发送令牌。"
         return HStack(spacing: 8) {
             Circle()
-                .fill(cooling ? LanTheme.star : LanTheme.accent)
+                .fill(app.tokenSaved && !cooling ? LanTheme.accent : LanTheme.star)
                 .frame(width: 8, height: 8)
-            Text(cooling ? "官方 API 刚才失败，90 秒内改文件仍会再试官方" : "登录走 \(endpoint?.name ?? "官方 GitHub")")
+            Text(text)
                 .font(.caption)
                 .foregroundStyle(LanTheme.secondary)
             Spacer()
@@ -102,7 +129,7 @@ struct RepoListView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(LanTheme.tertiary)
-                TextField(source == .mine ? "过滤我的仓库" : "过滤星标", text: $query)
+                TextField(guestMine ? "搜索公开仓库，例如 swift" : (source == .mine ? "过滤我的仓库" : "过滤星标"), text: $query)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 if !query.isEmpty {
@@ -116,7 +143,7 @@ struct RepoListView: View {
             .background(LanTheme.card)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             if source == .mine, query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
-                Button(searching ? "重新搜索 GitHub" : "在整个 GitHub 搜索") { Task { await search() } }
+                Button(searching ? "重新搜索" : (guestMine ? "搜索公开仓库" : "在整个 GitHub 搜索")) { Task { await search() } }
                     .font(.subheadline.weight(.semibold))
             }
         }
@@ -202,7 +229,7 @@ struct RepoDetailView: View {
                 Menu {
                     Button(starred ? "取消星标" : "星标") { Task { await toggleStar() } }
                     Button("派生到我的账号") { Task { await fork() } }
-                    if let url = shown.htmlUrl {
+                    if app.tokenSaved, let url = shown.htmlUrl {
                         Button("在浏览器打开") { openURL(url) }
                     }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -238,6 +265,7 @@ struct RepoDetailView: View {
             Text(shown.description?.isEmpty == false ? shown.description! : "还没有简介")
                 .foregroundStyle(shown.description?.isEmpty == false ? LanTheme.text : LanTheme.tertiary)
             Button("编辑简介") {
+                guard app.requireToken() else { return }
                 descriptionDraft = shown.description ?? ""
                 editing = true
             }
@@ -338,14 +366,21 @@ struct RepoDetailView: View {
     private func load() async {
         do {
             repo = try await app.client.repo(owner: shown.owner.login, name: shown.name)
-            starred = try await app.client.isStarred(owner: shown.owner.login, name: shown.name)
+            if app.tokenSaved {
+                starred = (try? await app.client.isStarred(owner: shown.owner.login, name: shown.name)) ?? false
+            }
             error = ""
         } catch {
-            self.error = lanMessage(error)
+            var text = lanMessage(error)
+            if !app.tokenSaved {
+                text += "\n私有仓库需要令牌。公开仓库的代码和 README 不需要。"
+            }
+            self.error = text
         }
     }
 
     private func toggleStar() async {
+        guard app.requireToken() else { return }
         let next = !starred
         starred = next
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -359,6 +394,7 @@ struct RepoDetailView: View {
     }
 
     private func fork() async {
+        guard app.requireToken() else { return }
         do {
             let message = try await app.client.fork(owner: shown.owner.login, name: shown.name)
             app.flash(message)
@@ -430,6 +466,7 @@ struct CreateRepoSheet: View {
     }
 
     private func create() async {
+        guard app.requireToken() else { return }
         busy = true
         error = ""
         defer { busy = false }
@@ -642,13 +679,19 @@ struct ReadmeView: View {
     @EnvironmentObject private var app: AppModel
     var repo: GHRepo
     @State private var content: GHContent?
+    @State private var fallback = ""
     @State private var error = ""
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if !error.isEmpty {
+                if !error.isEmpty && content == nil && fallback.isEmpty {
                     StatusBlock(title: "没有说明文件", message: error)
+                } else if !fallback.isEmpty && content == nil {
+                    Text("这条说明来自公开镜像，没有发送令牌。")
+                        .font(.footnote)
+                        .foregroundStyle(LanTheme.tertiary)
+                    MarkdownBody(text: fallback)
                 } else if let content {
                     MarkdownBody(text: content.textContent() ?? "这个 README 不是文本。")
                     if content.type == "file" {
@@ -673,7 +716,20 @@ struct ReadmeView: View {
         let branch = BranchMemory.branch(for: repo.fullName, fallback: repo.defaultBranch)
         do {
             content = try await app.client.readme(owner: repo.owner.login, name: repo.name, ref: branch)
+            error = ""
         } catch {
+            guard !repo.isPrivate else {
+                self.error = lanMessage(error) + "\n私有仓库需要令牌。"
+                return
+            }
+            for name in ["README.md", "README.markdown", "README", "readme.md"] {
+                if let data = try? await app.client.publicRaw(owner: repo.owner.login, name: repo.name, ref: branch, path: name),
+                   let text = String(data: data, encoding: .utf8), !text.isEmpty {
+                    fallback = text
+                    error = ""
+                    return
+                }
+            }
             self.error = lanMessage(error)
         }
     }

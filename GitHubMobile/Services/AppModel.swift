@@ -47,11 +47,21 @@ final class AppModel: ObservableObject {
         }
     }
 
+    static let tokenNeeded = "这个操作需要令牌。公开仓库的代码和 README 不用登录也能看。如果已经有令牌，可以在设置里粘贴。"
+
     func signOut() {
         KeychainStore.delete()
         tokenBox.token = nil
         tokenSaved = false
         user = nil
+    }
+
+    func requireToken() -> Bool {
+        guard tokenSaved else {
+            flash(Self.tokenNeeded, good: false)
+            return false
+        }
+        return true
     }
 
     func refreshUser() async {

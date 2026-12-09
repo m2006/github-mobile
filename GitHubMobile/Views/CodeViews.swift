@@ -56,9 +56,13 @@ struct CodeBrowser: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink {
-                    FileCommitView(repo: repo, branch: branch, directory: path, existingPath: nil, existingSHA: nil, initialText: "", reloadToken: $reloadToken)
-                } label: { Image(systemName: "plus") }
+                if app.tokenSaved {
+                    NavigationLink {
+                        FileCommitView(repo: repo, branch: branch, directory: path, existingPath: nil, existingSHA: nil, initialText: "", reloadToken: $reloadToken)
+                    } label: { Image(systemName: "plus") }
+                } else {
+                    Button { _ = app.requireToken() } label: { Image(systemName: "plus") }
+                }
             }
         }
         .task(id: reloadToken) { await load() }
@@ -172,11 +176,13 @@ struct FileScreen: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if let text {
                     Button { copyText(text); app.flash("已复制") } label: { Image(systemName: "doc.on.doc") }
-                    if let file, file.type == "file", !viewOnly {
+                    if let file, file.type == "file", !viewOnly, app.tokenSaved {
                         NavigationLink {
                             FileCommitView(repo: repo, branch: branch, directory: "", existingPath: path, existingSHA: file.sha, initialText: text, reloadToken: reloadToken)
                         } label: { Image(systemName: "square.and.pencil") }
                         Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
+                    } else if !app.tokenSaved {
+                        Button { _ = app.requireToken() } label: { Image(systemName: "square.and.pencil") }
                     }
                 }
             }
@@ -206,7 +212,7 @@ struct FileScreen: View {
             }
         } catch {
             if repo.isPrivate {
-                self.error = lanMessage(error)
+                self.error = lanMessage(error) + (app.tokenSaved ? "" : "\n私有仓库需要令牌。")
             } else if (try? await loadMirror()) == nil {
                 self.error = lanMessage(error)
             }
@@ -248,6 +254,7 @@ struct FileScreen: View {
     }
 
     private func remove() async {
+        guard app.requireToken() else { return }
         guard let file else { return }
         do {
             try await app.client.deleteFile(
@@ -423,6 +430,7 @@ struct FileCommitView: View {
     }
 
     private func commit() async {
+        guard app.requireToken() else { return }
         let path = resolvedPath()
         guard let path else {
             error = "路径不能为空，也不能包含 .."
