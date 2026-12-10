@@ -6,30 +6,37 @@ struct GitHubMobileApp: App {
     @StateObject private var app = AppModel()
 
     init() {
-        let background = UIColor(red: 0.035, green: 0.043, blue: 0.067, alpha: 1)
-        let title = UIColor(red: 0.945, green: 0.957, blue: 0.980, alpha: 1)
         let accent = UIColor(red: 0.275, green: 0.878, blue: 0.769, alpha: 1)
-        let navigation = UINavigationBarAppearance()
-        navigation.configureWithTransparentBackground()
-        navigation.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-        navigation.backgroundColor = background.withAlphaComponent(0.35)
-        navigation.titleTextAttributes = [.foregroundColor: title]
-        navigation.largeTitleTextAttributes = [.foregroundColor: title]
-        UINavigationBar.appearance().standardAppearance = navigation
-        UINavigationBar.appearance().scrollEdgeAppearance = navigation
-        UINavigationBar.appearance().compactAppearance = navigation
-        UINavigationBar.appearance().tintColor = accent
+        if #available(iOS 26.0, *) {
+            // 让系统底栏 / 导航栏用液态玻璃；只保留青色强调，不强制旧毛玻璃外观。
+            UINavigationBar.appearance().tintColor = accent
+            UITabBar.appearance().tintColor = accent
+        } else {
+            let background = UIColor(red: 0.035, green: 0.043, blue: 0.067, alpha: 1)
+            let title = UIColor(red: 0.945, green: 0.957, blue: 0.980, alpha: 1)
+            let navigation = UINavigationBarAppearance()
+            navigation.configureWithTransparentBackground()
+            navigation.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+            navigation.backgroundColor = background.withAlphaComponent(0.35)
+            navigation.titleTextAttributes = [.foregroundColor: title]
+            navigation.largeTitleTextAttributes = [.foregroundColor: title]
+            UINavigationBar.appearance().standardAppearance = navigation
+            UINavigationBar.appearance().scrollEdgeAppearance = navigation
+            UINavigationBar.appearance().compactAppearance = navigation
+            UINavigationBar.appearance().tintColor = accent
 
-        let tab = UITabBarAppearance()
-        tab.configureWithTransparentBackground()
-        tab.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-        tab.backgroundColor = UIColor(red: 0.055, green: 0.067, blue: 0.098, alpha: 0.28)
-        tab.stackedLayoutAppearance.normal.iconColor = UIColor(white: 0.62, alpha: 1)
-        tab.stackedLayoutAppearance.normal.titleTextAttributes = [.foregroundColor: UIColor(white: 0.62, alpha: 1)]
-        tab.stackedLayoutAppearance.selected.iconColor = accent
-        tab.stackedLayoutAppearance.selected.titleTextAttributes = [.foregroundColor: accent]
-        UITabBar.appearance().standardAppearance = tab
-        UITabBar.appearance().scrollEdgeAppearance = tab
+            let tab = UITabBarAppearance()
+            tab.configureWithTransparentBackground()
+            tab.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+            tab.backgroundColor = UIColor(red: 0.055, green: 0.067, blue: 0.098, alpha: 0.28)
+            tab.stackedLayoutAppearance.normal.iconColor = UIColor(white: 0.62, alpha: 1)
+            tab.stackedLayoutAppearance.normal.titleTextAttributes = [.foregroundColor: UIColor(white: 0.62, alpha: 1)]
+            tab.stackedLayoutAppearance.selected.iconColor = accent
+            tab.stackedLayoutAppearance.selected.titleTextAttributes = [.foregroundColor: accent]
+            UITabBar.appearance().standardAppearance = tab
+            UITabBar.appearance().scrollEdgeAppearance = tab
+            UITabBar.appearance().tintColor = accent
+        }
     }
 
     var body: some Scene {

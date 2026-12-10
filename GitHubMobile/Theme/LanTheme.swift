@@ -30,21 +30,18 @@ struct LanBackground: ViewModifier {
     func body(content: Content) -> some View {
         ZStack {
             LanTheme.bg.ignoresSafeArea()
-            // 顶部柔和白光
             Circle()
                 .fill(Color.white.opacity(0.10))
                 .frame(width: 340, height: 340)
                 .blur(radius: 90)
                 .offset(x: -120, y: -360)
                 .allowsHitTesting(false)
-            // 主青色光
             Circle()
                 .fill(LanTheme.accent.opacity(0.22))
                 .frame(width: 320, height: 320)
                 .blur(radius: 80)
                 .offset(x: 150, y: -300)
                 .allowsHitTesting(false)
-            // 底部淡青，拉开层次
             Ellipse()
                 .fill(LanTheme.accent.opacity(0.08))
                 .frame(width: 420, height: 220)
@@ -56,10 +53,10 @@ struct LanBackground: ViewModifier {
     }
 }
 
-private struct GlassShape: View {
+/// iOS 17–25 回退：毛玻璃仿制。iOS 26+ 走系统 glassEffect 液态玻璃。
+private struct LegacyGlassShape: View {
     var radius: CGFloat
     var fillOpacity: Double
-    var highlight: Bool
 
     var body: some View {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -68,38 +65,70 @@ private struct GlassShape: View {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(Color.white.opacity(fillOpacity))
             )
-            .overlay {
-                if highlight {
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .stroke(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.42),
-                                    Color.white.opacity(0.10),
-                                    Color.white.opacity(0.04)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.8
-                        )
-                }
-            }
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.42),
+                                Color.white.opacity(0.10),
+                                Color.white.opacity(0.04)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.8
+                    )
+            )
             .overlay(alignment: .top) {
-                if highlight {
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.18), Color.white.opacity(0)],
-                                startPoint: .top,
-                                endPoint: .center
-                            )
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.18), Color.white.opacity(0)],
+                            startPoint: .top,
+                            endPoint: .center
                         )
-                        .frame(height: max(18, radius))
-                        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                        .allowsHitTesting(false)
-                }
+                    )
+                    .frame(height: max(18, radius))
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    .allowsHitTesting(false)
             }
+    }
+}
+
+private struct LiquidGlassSurface: ViewModifier {
+    var radius: CGFloat
+    var interactive: Bool
+    var tintAccent: Bool
+    var elevated: Bool
+
+    func body(content: Content) -> some View {
+        Group {
+            if #available(iOS 26.0, *) {
+                liquid(content)
+            } else {
+                content
+                    .background {
+                        LegacyGlassShape(radius: radius, fillOpacity: 0.05)
+                    }
+            }
+        }
+        .shadow(color: elevated ? .black.opacity(0.22) : .clear, radius: elevated ? 16 : 0, y: elevated ? 8 : 0)
+    }
+
+    @available(iOS 26.0, *)
+    @ViewBuilder
+    private func liquid(_ content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if tintAccent && interactive {
+            content.glassEffect(.regular.tint(LanTheme.accent).interactive(), in: shape)
+        } else if tintAccent {
+            content.glassEffect(.regular.tint(LanTheme.accent), in: shape)
+        } else if interactive {
+            content.glassEffect(.regular.interactive(), in: shape)
+        } else {
+            content.glassEffect(.regular, in: shape)
+        }
     }
 }
 
@@ -109,25 +138,15 @@ extension View {
     func lanCard(padding: CGFloat = 14, radius: CGFloat = 18) -> some View {
         self
             .padding(padding)
-            .background {
-                GlassShape(radius: radius, fillOpacity: 0.045, highlight: true)
-            }
-            .shadow(color: .black.opacity(0.22), radius: 16, y: 8)
+            .modifier(LiquidGlassSurface(radius: radius, interactive: false, tintAccent: false, elevated: true))
     }
 
-    /// 输入框、小块列表等半透玻璃底。
     func lanGlassField(radius: CGFloat = 14) -> some View {
-        self
-            .background {
-                GlassShape(radius: radius, fillOpacity: 0.05, highlight: true)
-            }
+        self.modifier(LiquidGlassSurface(radius: radius, interactive: false, tintAccent: false, elevated: false))
     }
 
     func lanGlassPanel(radius: CGFloat = 16) -> some View {
-        self
-            .background {
-                GlassShape(radius: radius, fillOpacity: 0.04, highlight: true)
-            }
+        self.modifier(LiquidGlassSurface(radius: radius, interactive: false, tintAccent: false, elevated: false))
     }
 }
 
@@ -139,14 +158,15 @@ struct PrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(LanTheme.accentInk)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
-            .background {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(LanTheme.accent.opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.35))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(Color.white.opacity(0.28), lineWidth: 0.6)
-                    )
-            }
+            .modifier(
+                LiquidGlassSurface(
+                    radius: 14,
+                    interactive: enabled,
+                    tintAccent: true,
+                    elevated: false
+                )
+            )
+            .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.45)
     }
 }
 
@@ -157,12 +177,17 @@ struct QuietButtonStyle: ButtonStyle {
             .foregroundStyle(LanTheme.accent)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 13)
-            .background {
-                GlassShape(radius: 14, fillOpacity: configuration.isPressed ? 0.08 : 0.05, highlight: true)
-            }
+            .modifier(
+                LiquidGlassSurface(
+                    radius: 14,
+                    interactive: true,
+                    tintAccent: false,
+                    elevated: false
+                )
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(LanTheme.accent.opacity(0.35), lineWidth: 1)
+                    .stroke(LanTheme.accent.opacity(configuration.isPressed ? 0.55 : 0.35), lineWidth: 1)
             )
     }
 }

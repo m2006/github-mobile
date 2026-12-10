@@ -2,7 +2,7 @@
 
 给 iPhone 用的 GitHub 客户端。界面是简体中文，安装包是未签名 IPA，用你自己的证书或签名工具装到手机上。
 
-可执行文件名是 `GitHubMobile`（纯 ASCII）。主屏幕上显示的名字是 **澜GitHub**。版本 **1.2.2**（构建号 6）。Bundle ID：`app.lan.githubmobile`。系统要求 iOS 17。
+可执行文件名是 `GitHubMobile`（纯 ASCII）。主屏幕上显示的名字是 **澜GitHub**。版本 **1.2.2**（构建号 6）。Bundle ID：`app.lan.githubmobile`。系统要求 iOS 17。在 iOS 26/27 上卡片和按钮使用系统 `glassEffect` 液态玻璃；更早系统回退到毛玻璃材质。未签名 IPA 必须用 Xcode 26.x 打包。
 
 ## 能做什么
 

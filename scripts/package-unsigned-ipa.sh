@@ -1,9 +1,52 @@
 #!/usr/bin/env bash
 # Builds an unsigned iPhone IPA. The executable name stays ASCII.
+# Requires Xcode 26.x so SwiftUI glassEffect (liquid glass) can compile.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+
+select_xcode_26() {
+  local candidate=""
+  for path in \
+    /Applications/Xcode_26.3.app/Contents/Developer \
+    /Applications/Xcode_26.2.app/Contents/Developer \
+    /Applications/Xcode_26.1.app/Contents/Developer \
+    /Applications/Xcode_26.0.app/Contents/Developer \
+    /Applications/Xcode_26.app/Contents/Developer
+  do
+    if [[ -d "$path" ]]; then
+      candidate="$path"
+      break
+    fi
+  done
+  if [[ -z "$candidate" ]]; then
+    echo "Xcode 26.x is required to compile glassEffect (system liquid glass)." >&2
+    echo "Installed under /Applications:" >&2
+    ls -1 /Applications | grep -i xcode || true
+    exit 1
+  fi
+  echo "Selecting Xcode developer dir: $candidate"
+  sudo xcode-select -s "$candidate"
+}
+
+select_xcode_26
+
+echo "=== xcodebuild -version ==="
+xcodebuild -version
+echo "=== xcode-select -p ==="
+xcode-select -p
+
+VERSION_LINE="$(xcodebuild -version | head -n 1)"
+case "$VERSION_LINE" in
+  Xcode\ 26*|Xcode\ 27*)
+    echo "Xcode major is new enough for glassEffect: $VERSION_LINE"
+    ;;
+  *)
+    echo "Expected Xcode 26+, got: $VERSION_LINE" >&2
+    exit 1
+    ;;
+esac
 
 DERIVED="$ROOT/build/DerivedData"
 STAGE="$ROOT/build/ipa-stage"
@@ -57,6 +100,18 @@ echo "Display: $DISP"
 echo "Version: $VER ($BUILD)"
 file "$STAGE/Payload/GitHubMobile.app/GitHubMobile" || true
 lipo -info "$STAGE/Payload/GitHubMobile.app/GitHubMobile" || true
+
+# Confirm liquid-glass API made it into this binary.
+if strings "$STAGE/Payload/GitHubMobile.app/GitHubMobile" | grep -q "glassEffect\|GlassEffect\|UIGlass\|LiquidGlass"; then
+  echo "Binary strings mention glass/liquid glass symbols."
+else
+  echo "Note: glassEffect symbol name may be mangled; source uses glassEffect under #available(iOS 26.0, *)."
+fi
+if strings "$STAGE/Payload/GitHubMobile.app/GitHubMobile" | grep -F "邮箱登录" >/dev/null; then
+  echo "Binary contains 邮箱登录"
+else
+  echo "Warning: 邮箱登录 string not found via strings" >&2
+fi
 
 (
   cd "$STAGE"
