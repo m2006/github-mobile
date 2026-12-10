@@ -274,8 +274,9 @@ public struct GHPullFile: Decodable, Sendable, Equatable, Identifiable {
     public var status: String
     public var additions: Int
     public var deletions: Int
+    public var patch: String?
 
-    enum CodingKeys: String, CodingKey { case filename, status, additions, deletions }
+    enum CodingKeys: String, CodingKey { case filename, status, additions, deletions, patch }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -283,6 +284,7 @@ public struct GHPullFile: Decodable, Sendable, Equatable, Identifiable {
         status = try container.decodeIfPresent(String.self, forKey: .status) ?? ""
         additions = try container.decodeIfPresent(Int.self, forKey: .additions) ?? 0
         deletions = try container.decodeIfPresent(Int.self, forKey: .deletions) ?? 0
+        patch = try container.decodeIfPresent(String.self, forKey: .patch)
     }
 }
 
@@ -469,6 +471,230 @@ public struct GHErrorEnvelope: Decodable, Sendable {
             }
         }
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
+    }
+}
+
+public struct GHUserSearch: Decodable, Sendable {
+    public var totalCount: Int
+    public var items: [GHUser]
+    enum CodingKeys: String, CodingKey { case totalCount, items }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        totalCount = try container.decodeIfPresent(Int.self, forKey: .totalCount) ?? 0
+        items = try container.decodeIfPresent([GHUser].self, forKey: .items) ?? []
+    }
+}
+
+public struct GHCodeItem: Decodable, Sendable, Equatable, Identifiable {
+    public var name: String
+    public var path: String
+    public var sha: String
+    public var htmlUrl: URL?
+    public var repository: GHRepo
+    public var id: String { repository.fullName + ":" + path }
+    enum CodingKeys: String, CodingKey { case name, path, sha, htmlUrl, repository }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        path = try container.decodeIfPresent(String.self, forKey: .path) ?? name
+        sha = try container.decodeIfPresent(String.self, forKey: .sha) ?? ""
+        htmlUrl = container.decodeURL(.htmlUrl)
+        repository = try container.decode(GHRepo.self, forKey: .repository)
+    }
+}
+
+public struct GHCodeSearch: Decodable, Sendable {
+    public var totalCount: Int
+    public var items: [GHCodeItem]
+    enum CodingKeys: String, CodingKey { case totalCount, items }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        totalCount = try container.decodeIfPresent(Int.self, forKey: .totalCount) ?? 0
+        items = try container.decodeIfPresent([GHCodeItem].self, forKey: .items) ?? []
+    }
+}
+
+public struct GHTag: Decodable, Sendable, Equatable, Identifiable {
+    public var name: String
+    public var id: String { name }
+    public var commit: GHShortCommit?
+    enum CodingKeys: String, CodingKey { case name, commit }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        commit = try container.decodeIfPresent(GHShortCommit.self, forKey: .commit)
+    }
+}
+
+public struct GHReleaseAsset: Decodable, Sendable, Equatable, Identifiable {
+    public var id: Int
+    public var name: String
+    public var size: Int
+    public var browserDownloadUrl: URL?
+    enum CodingKeys: String, CodingKey { case id, name, size, browserDownloadUrl }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        size = try container.decodeIfPresent(Int.self, forKey: .size) ?? 0
+        browserDownloadUrl = container.decodeURL(.browserDownloadUrl)
+    }
+}
+
+public struct GHRelease: Decodable, Sendable, Equatable, Identifiable {
+    public var id: Int
+    public var name: String?
+    public var tagName: String
+    public var body: String?
+    public var draft: Bool
+    public var prerelease: Bool
+    public var publishedAt: Date?
+    public var htmlUrl: URL?
+    public var assets: [GHReleaseAsset]
+    enum CodingKeys: String, CodingKey { case id, name, tagName, body, draft, prerelease, publishedAt, htmlUrl, assets }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        tagName = try container.decodeIfPresent(String.self, forKey: .tagName) ?? ""
+        body = try container.decodeIfPresent(String.self, forKey: .body)
+        draft = try container.decodeIfPresent(Bool.self, forKey: .draft) ?? false
+        prerelease = try container.decodeIfPresent(Bool.self, forKey: .prerelease) ?? false
+        publishedAt = GitHubDate.parse(try container.decodeIfPresent(String.self, forKey: .publishedAt) ?? "")
+        htmlUrl = container.decodeURL(.htmlUrl)
+        assets = try container.decodeIfPresent([GHReleaseAsset].self, forKey: .assets) ?? []
+    }
+}
+
+public struct GHWorkflowRun: Decodable, Sendable, Equatable, Identifiable {
+    public var id: Int
+    public var name: String?
+    public var displayTitle: String?
+    public var status: String?
+    public var conclusion: String?
+    public var headBranch: String?
+    public var event: String?
+    public var runNumber: Int
+    public var htmlUrl: URL?
+    public var createdAt: Date?
+    enum CodingKeys: String, CodingKey {
+        case id, name, displayTitle, status, conclusion, headBranch, event, runNumber, htmlUrl, createdAt
+    }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        displayTitle = try container.decodeIfPresent(String.self, forKey: .displayTitle)
+        status = try container.decodeIfPresent(String.self, forKey: .status)
+        conclusion = try container.decodeIfPresent(String.self, forKey: .conclusion)
+        headBranch = try container.decodeIfPresent(String.self, forKey: .headBranch)
+        event = try container.decodeIfPresent(String.self, forKey: .event)
+        runNumber = try container.decodeIfPresent(Int.self, forKey: .runNumber) ?? 0
+        htmlUrl = container.decodeURL(.htmlUrl)
+        createdAt = GitHubDate.parse(try container.decodeIfPresent(String.self, forKey: .createdAt) ?? "")
+    }
+}
+
+public struct GHWorkflowRuns: Decodable, Sendable {
+    public var workflowRuns: [GHWorkflowRun]
+    enum CodingKeys: String, CodingKey { case workflowRuns }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        workflowRuns = try container.decodeIfPresent([GHWorkflowRun].self, forKey: .workflowRuns) ?? []
+    }
+}
+
+public struct GHWorkflowJob: Decodable, Sendable, Equatable, Identifiable {
+    public var id: Int
+    public var name: String
+    public var status: String?
+    public var conclusion: String?
+    enum CodingKeys: String, CodingKey { case id, name, status, conclusion }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        status = try container.decodeIfPresent(String.self, forKey: .status)
+        conclusion = try container.decodeIfPresent(String.self, forKey: .conclusion)
+    }
+}
+
+public struct GHWorkflowJobs: Decodable, Sendable {
+    public var jobs: [GHWorkflowJob]
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        jobs = try container.decodeIfPresent([GHWorkflowJob].self, forKey: .jobs) ?? []
+    }
+    enum CodingKeys: String, CodingKey { case jobs }
+}
+
+public struct GHNotificationSubject: Decodable, Sendable, Equatable {
+    public var title: String
+    public var type: String
+    enum CodingKeys: String, CodingKey { case title, type }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+        type = try container.decodeIfPresent(String.self, forKey: .type) ?? ""
+    }
+}
+
+public struct GHNotification: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var unread: Bool
+    public var reason: String
+    public var updatedAt: Date?
+    public var subject: GHNotificationSubject
+    public var repository: GHRepo
+    enum CodingKeys: String, CodingKey { case id, unread, reason, updatedAt, subject, repository }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        unread = try container.decodeIfPresent(Bool.self, forKey: .unread) ?? false
+        reason = try container.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        updatedAt = GitHubDate.parse(try container.decodeIfPresent(String.self, forKey: .updatedAt) ?? "")
+        subject = try container.decode(GHNotificationSubject.self, forKey: .subject)
+        repository = try container.decode(GHRepo.self, forKey: .repository)
+    }
+}
+
+public struct GHProject: Decodable, Sendable, Equatable, Identifiable {
+    public var id: Int
+    public var name: String
+    public var body: String?
+    public var state: String
+    public var number: Int
+    enum CodingKeys: String, CodingKey { case id, name, body, state, number }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        body = try container.decodeIfPresent(String.self, forKey: .body)
+        state = try container.decodeIfPresent(String.self, forKey: .state) ?? ""
+        number = try container.decodeIfPresent(Int.self, forKey: .number) ?? 0
+    }
+}
+
+public struct GHReviewComment: Decodable, Sendable, Equatable, Identifiable {
+    public var id: Int
+    public var body: String
+    public var path: String
+    public var line: Int?
+    public var side: String?
+    public var diffHunk: String?
+    public var user: GHUser?
+    public var createdAt: Date?
+    enum CodingKeys: String, CodingKey { case id, body, path, line, side, diffHunk, user, createdAt }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        body = try container.decodeIfPresent(String.self, forKey: .body) ?? ""
+        path = try container.decodeIfPresent(String.self, forKey: .path) ?? ""
+        line = try container.decodeIfPresent(Int.self, forKey: .line)
+        side = try container.decodeIfPresent(String.self, forKey: .side)
+        diffHunk = try container.decodeIfPresent(String.self, forKey: .diffHunk)
+        user = try container.decodeIfPresent(GHUser.self, forKey: .user)
+        createdAt = GitHubDate.parse(try container.decodeIfPresent(String.self, forKey: .createdAt) ?? "")
     }
 }
 

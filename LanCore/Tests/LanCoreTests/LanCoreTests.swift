@@ -173,6 +173,24 @@ final class CodecTests: XCTestCase {
         XCTAssertEqual(GitHubBase64.decodeUTF8(GitHubBase64.encode(text)), text)
         XCTAssertEqual(GitHubDate.parse("2020-01-02T03:04:05Z")?.timeIntervalSince1970, 1_577_934_245)
     }
+
+    func testReleaseAndRunDecoding() throws {
+        let release = """
+        {"id":3,"tag_name":"v1.1.0","name":"澜","draft":false,"prerelease":false,
+         "published_at":"2020-01-02T03:04:05Z","assets":[{"id":9,"name":"app.ipa","size":10,
+         "browser_download_url":"https://github.com/octo/hello/releases/download/v1.1.0/app.ipa"}]}
+        """.data(using: .utf8)!
+        let decoded = try GitHubDecoder.make().decode(GHRelease.self, from: release)
+        XCTAssertEqual(decoded.tagName, "v1.1.0")
+        XCTAssertEqual(decoded.assets.first?.name, "app.ipa")
+
+        let runs = """
+        {"workflow_runs":[{"id":4,"name":"IPA","display_title":"build","status":"completed",
+         "conclusion":"success","head_branch":"main","run_number":3}]}
+        """.data(using: .utf8)!
+        let list = try GitHubDecoder.make().decode(GHWorkflowRuns.self, from: runs)
+        XCTAssertEqual(list.workflowRuns.first?.conclusion, "success")
+    }
 }
 
 final class SyntaxHighlightTests: XCTestCase {

@@ -1,6 +1,52 @@
 import SwiftUI
 import LanCore
 
+struct RouteSettingsCard: View {
+    @EnvironmentObject private var routes: RouteCenter
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("怎么连 GitHub").font(.headline).foregroundStyle(LanTheme.text)
+            Picker("线路", selection: $routes.mode) {
+                ForEach(RouteMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            Text(routes.mode.detail)
+                .font(.footnote)
+                .foregroundStyle(LanTheme.secondary)
+            if routes.mode == .ssh {
+                sshFields
+            }
+        }
+        .lanCard()
+    }
+
+    private var sshFields: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("服务器地址", text: $routes.host)
+            TextField("端口", text: $routes.portText).keyboardType(.numberPad)
+            TextField("用户名", text: $routes.username)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            SecureField("密码", text: $routes.password)
+            TextField("或粘贴未加密私钥", text: $routes.privateKey, axis: .vertical)
+                .lineLimit(3...6)
+                .font(.system(.caption, design: .monospaced))
+            Text("密码和私钥只存在这台手机的钥匙串。主机指纹暂不校验，只填你自己的服务器。")
+                .font(.caption2)
+                .foregroundStyle(LanTheme.tertiary)
+            Text(routes.status).font(.caption).foregroundStyle(LanTheme.secondary)
+            Button("连接") { Task { await routes.connect() } }
+                .buttonStyle(QuietButtonStyle())
+            Button("断开") { routes.disconnect() }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(LanTheme.danger)
+        }
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var mirrors: MirrorSettings
@@ -17,6 +63,21 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 account
                 if !app.tokenSaved { tokenCard }
+                RouteSettingsCard()
+                NavigationLink { GitHubWebScreen() } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("网页端").font(.headline).foregroundStyle(LanTheme.text)
+                            Text("在应用里打开 GitHub 网页。选了 SSH 时，网页也走那条代理。")
+                                .font(.subheadline)
+                                .foregroundStyle(LanTheme.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(LanTheme.tertiary)
+                    }
+                    .lanCard()
+                }
+                .buttonStyle(.plain)
                 connection
                 NavigationLink { MirrorSettingsView() } label: {
                     HStack {
@@ -341,10 +402,10 @@ struct MirrorEditSheet: View {
                 if let report {
                     Text("公开文件：\(report.file.ok ? "通过" : "未通过") · \(report.file.detail)")
                         .font(.footnote)
-                        .foregroundStyle(report.file.ok ? LanTheme.green : LanTheme.danger)
+                        .foregroundStyle(report.file.ok ? LanTheme.accent : LanTheme.danger)
                     Text("公开 API：\(report.api.ok ? "通过" : "未通过") · \(report.api.detail)")
                         .font(.footnote)
-                        .foregroundStyle(report.api.ok ? LanTheme.green : LanTheme.star)
+                        .foregroundStyle(report.api.ok ? LanTheme.accent : LanTheme.danger)
                 }
                 if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(LanTheme.danger) }
                 Button("保存") { save() }

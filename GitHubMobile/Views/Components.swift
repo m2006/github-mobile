@@ -31,6 +31,32 @@ struct AvatarView: View {
     }
 }
 
+struct LineStatusBar: View {
+    @EnvironmentObject private var app: AppModel
+    @EnvironmentObject private var mirrors: MirrorSettings
+
+    var body: some View {
+        let name = mirrors.publicEndpoint?.name ?? "官方 GitHub"
+        let publicDown = (mirrors.publicCooldownUntil ?? .distantPast) > Date() && mirrors.lastPublicSuccess == nil
+        let apiCooling = (mirrors.apiCooldownUntil ?? .distantPast) > Date()
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(publicDown ? LanTheme.danger : LanTheme.accent)
+                    .frame(width: 8, height: 8)
+                Text(publicDown ? "公开内容正在换下一条镜像" : "公开内容：\(name)")
+                    .font(.caption)
+                    .foregroundStyle(LanTheme.secondary)
+            }
+            if app.tokenSaved && apiCooling {
+                Text("私有仓库和提交会再试官方。公开浏览继续走镜像，不把令牌发出去。")
+                    .font(.caption2)
+                    .foregroundStyle(LanTheme.tertiary)
+            }
+        }
+    }
+}
+
 struct Pill: View {
     var text: String
     var color: Color = LanTheme.secondary
@@ -53,7 +79,7 @@ struct StatusBlock: View {
         VStack(spacing: 12) {
             Image(systemName: "exclamationmark.circle")
                 .font(.system(size: 28))
-                .foregroundStyle(LanTheme.star)
+                .foregroundStyle(LanTheme.accent)
             Text(title).font(.headline)
             Text(message)
                 .font(.subheadline)
@@ -79,7 +105,7 @@ struct MarkdownBody: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else if let attributed = try? AttributedString(markdown: text) {
             Text(attributed)
-                .tint(LanTheme.blue)
+                .tint(LanTheme.accent)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
@@ -111,7 +137,7 @@ struct RepoCard: View {
                     .foregroundStyle(LanTheme.secondary)
                 Spacer(minLength: 8)
                 if repo.isPrivate {
-                    Pill(text: "私有", color: LanTheme.purple)
+                    Pill(text: "私有", color: LanTheme.accent)
                 }
             }
             Text(repo.name)

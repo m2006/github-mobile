@@ -3,9 +3,10 @@ import Security
 
 enum KeychainStore {
     private static let service = "app.lan.githubmobile"
-    private static let account = "github-pat"
 
-    static func load() -> String? {
+    static func load() -> String? { load(account: "github-pat") }
+
+    static func load(account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -21,13 +22,15 @@ enum KeychainStore {
         return token
     }
 
-    static func save(_ token: String) throws {
-        delete()
+    static func save(_ token: String) throws { try save(token, account: "github-pat") }
+
+    static func save(_ value: String, account: String) throws {
+        delete(account: account)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
-            kSecValueData as String: Data(token.utf8),
+            kSecValueData as String: Data(value.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
         let status = SecItemAdd(query as CFDictionary, nil)
@@ -36,7 +39,9 @@ enum KeychainStore {
         }
     }
 
-    static func delete() {
+    static func delete() { delete(account: "github-pat") }
+
+    static func delete(account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

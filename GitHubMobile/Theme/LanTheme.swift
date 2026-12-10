@@ -11,44 +11,19 @@ enum LanTheme {
     static let tertiary = Color(red: 0.455, green: 0.510, blue: 0.588)
     static let accent = Color(red: 0.275, green: 0.878, blue: 0.769)
     static let accentInk = Color(red: 0.035, green: 0.090, blue: 0.086)
-    static let star = Color(red: 0.969, green: 0.761, blue: 0.420)
     static let danger = Color(red: 1.0, green: 0.482, blue: 0.447)
-    static let blue = Color(red: 0.490, green: 0.725, blue: 1.0)
-    static let green = Color(red: 0.369, green: 0.839, blue: 0.620)
-    static let purple = Color(red: 0.788, green: 0.651, blue: 1.0)
     static let codeBG = Color(red: 0.047, green: 0.059, blue: 0.090)
 
     static func syntax(_ kind: HighlightToken.Kind) -> Color {
         switch kind {
         case .plain: return text
-        case .keyword: return Color(red: 0.980, green: 0.494, blue: 0.616)
-        case .type: return Color(red: 0.490, green: 0.820, blue: 1.0)
-        case .string: return Color(red: 0.655, green: 0.890, blue: 0.620)
-        case .comment: return Color(red: 0.480, green: 0.530, blue: 0.590)
-        case .number: return Color(red: 0.980, green: 0.760, blue: 0.470)
-        case .punctuation: return Color(red: 0.720, green: 0.760, blue: 0.820)
-        case .attribute: return Color(red: 0.780, green: 0.670, blue: 1.0)
+        case .keyword, .type, .attribute: return accent
+        case .string, .number: return Color(red: 0.780, green: 0.930, blue: 0.900)
+        case .comment, .punctuation: return tertiary
         }
     }
 
-    static func languageColor(_ name: String?) -> Color {
-        switch name?.lowercased() {
-        case "swift": return Color(red: 0.96, green: 0.45, blue: 0.29)
-        case "javascript", "typescript": return Color(red: 0.94, green: 0.86, blue: 0.27)
-        case "python": return Color(red: 0.22, green: 0.49, blue: 0.72)
-        case "go": return Color(red: 0.00, green: 0.68, blue: 0.84)
-        case "rust": return Color(red: 0.87, green: 0.40, blue: 0.18)
-        case "java": return Color(red: 0.69, green: 0.45, blue: 0.18)
-        case "kotlin": return Color(red: 0.66, green: 0.40, blue: 0.91)
-        case "html": return Color(red: 0.89, green: 0.29, blue: 0.18)
-        case "css": return Color(red: 0.33, green: 0.42, blue: 0.85)
-        case "shell", "dockerfile": return Color(red: 0.52, green: 0.78, blue: 0.31)
-        case "c", "c++", "objective-c": return Color(red: 0.33, green: 0.55, blue: 0.76)
-        case "ruby": return Color(red: 0.70, green: 0.13, blue: 0.13)
-        case "php": return Color(red: 0.47, green: 0.51, blue: 0.75)
-        default: return tertiary
-        }
-    }
+    static func languageColor(_ name: String?) -> Color { accent }
 }
 
 struct LanBackground: ViewModifier {
@@ -72,12 +47,19 @@ extension View {
     func lanCard(padding: CGFloat = 14, radius: CGFloat = 18) -> some View {
         self
             .padding(padding)
-            .background(LanTheme.card)
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .background {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .fill(Color.white.opacity(0.04))
+                    )
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .stroke(LanTheme.stroke, lineWidth: 1)
+                    .stroke(Color.white.opacity(0.16), lineWidth: 0.6)
             )
+            .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
     }
 }
 

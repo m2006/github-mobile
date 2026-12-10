@@ -51,7 +51,7 @@ struct IssueListView: View {
     private func issueRow(_ issue: GHIssue) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Pill(text: issue.state == "open" ? "打开" : "关闭", color: issue.state == "open" ? LanTheme.green : LanTheme.purple)
+                Pill(text: issue.state == "open" ? "打开" : "关闭", color: issue.state == "open" ? LanTheme.accent : LanTheme.secondary)
                 Text("#\(issue.number)").font(.caption.monospaced()).foregroundStyle(LanTheme.tertiary)
                 Spacer()
                 Label("\(issue.comments)", systemImage: "bubble.right").font(.caption).foregroundStyle(LanTheme.tertiary)
@@ -64,7 +64,7 @@ struct IssueListView: View {
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
-                            .background(Color(gitHubHex: label.color) ?? LanTheme.tertiary)
+                            .background(LanTheme.accent)
                             .foregroundStyle(LanTheme.accentInk)
                             .clipShape(Capsule())
                     }
@@ -103,7 +103,7 @@ struct IssueDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Pill(text: shown.state == "open" ? "打开" : "已关闭", color: shown.state == "open" ? LanTheme.green : LanTheme.purple)
+                        Pill(text: shown.state == "open" ? "打开" : "已关闭", color: shown.state == "open" ? LanTheme.accent : LanTheme.secondary)
                         Text("#\(shown.number)").font(.caption.monospaced()).foregroundStyle(LanTheme.tertiary)
                         Spacer()
                         Text(shown.user?.login ?? "").font(.caption).foregroundStyle(LanTheme.secondary)
@@ -275,7 +275,7 @@ struct PullListView: View {
                     NavigationLink { PullDetailView(repo: repo, number: pull.number, preview: pull) } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Pill(text: pull.draft ? "草稿" : (pull.merged ? "已合并" : pull.state), color: pull.merged ? LanTheme.purple : LanTheme.blue)
+                                Pill(text: pull.draft ? "草稿" : (pull.merged ? "已合并" : pull.state), color: LanTheme.accent)
                                 Text("#\(pull.number)").font(.caption.monospaced()).foregroundStyle(LanTheme.tertiary)
                             }
                             Text(pull.title).font(.body.weight(.semibold)).foregroundStyle(LanTheme.text).lineLimit(3)
@@ -325,6 +325,10 @@ struct PullDetailView: View {
     @State private var comments: [GHComment] = []
     @State private var files: [GHPullFile] = []
     @State private var draft = ""
+    @State private var reviews: [GHReviewComment] = []
+    @State private var reviewBody = ""
+    @State private var reviewPath = ""
+    @State private var reviewLine = ""
     @State private var error = ""
     @State private var confirmMerge = false
 
@@ -336,7 +340,7 @@ struct PullDetailView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(shown.title).font(.title3.weight(.bold))
                     if let head = shown.head?.ref, let base = shown.base?.ref {
-                        Text("\(head) → \(base)").font(.subheadline.monospaced()).foregroundStyle(LanTheme.blue)
+                        Text("\(head) → \(base)").font(.subheadline.monospaced()).foregroundStyle(LanTheme.accent)
                     }
                     Text("\(shown.commits) 个提交 · \(shown.changedFiles) 个文件")
                         .font(.caption)
@@ -345,13 +349,49 @@ struct PullDetailView: View {
                     if !files.isEmpty {
                         SectionLabel(text: "文件")
                         ForEach(files) { file in
-                            HStack {
-                                Text(file.filename).font(.caption.monospaced()).lineLimit(2)
-                                Spacer()
-                                Text("+\(file.additions) -\(file.deletions)").font(.caption2.monospaced()).foregroundStyle(LanTheme.secondary)
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(file.filename).font(.caption.monospaced()).lineLimit(2)
+                                    Spacer()
+                                    Text("+\(file.additions) -\(file.deletions)").font(.caption2.monospaced()).foregroundStyle(LanTheme.secondary)
+                                }
+                                if let patch = file.patch, !patch.isEmpty {
+                                    Text(patch)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(LanTheme.secondary)
+                                        .lineLimit(12)
+                                        .textSelection(.enabled)
+                                }
                             }
                         }
                     }
+                    if !reviews.isEmpty {
+                        SectionLabel(text: "行内评论")
+                        ForEach(reviews) { review in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("\(review.path)\(review.line.map { ":\($0)" } ?? "")")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(LanTheme.accent)
+                                Text(review.user?.login ?? "").font(.caption).foregroundStyle(LanTheme.tertiary)
+                                Text(review.body).font(.subheadline).foregroundStyle(LanTheme.text).textSelection(.enabled)
+                            }
+                            .lanCard()
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionLabel(text: "写行内评论")
+                        TextField("文件路径", text: $reviewPath)
+                        TextField("行号", text: $reviewLine).keyboardType(.numberPad)
+                        TextField("评论", text: $reviewBody, axis: .vertical).lineLimit(2...4)
+                        Button("发表行内评论") { Task { await sendReview() } }
+                            .buttonStyle(QuietButtonStyle())
+                        Text(app.tokenSaved ? "写评论需要令牌，并且只发给官方。" : "没有令牌时只能看，不能发表。")
+                            .font(.caption2)
+                            .foregroundStyle(LanTheme.tertiary)
+                    }
+                    .padding(12)
+                    .background(LanTheme.card)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     ForEach(comments) { comment in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(comment.user?.login ?? "某人").font(.subheadline.weight(.semibold))
@@ -395,6 +435,35 @@ struct PullDetailView: View {
             pull = try await app.client.pull(owner: repo.owner.login, name: repo.name, number: number)
             comments = try await app.client.comments(owner: repo.owner.login, name: repo.name, number: number)
             files = try await app.client.pullFiles(owner: repo.owner.login, name: repo.name, number: number)
+            reviews = (try? await app.client.reviewComments(owner: repo.owner.login, name: repo.name, number: number)) ?? []
+        } catch {
+            self.error = lanMessage(error)
+        }
+    }
+
+    private func sendReview() async {
+        guard app.requireToken() else { return }
+        guard let line = Int(reviewLine), !reviewPath.isEmpty, !reviewBody.isEmpty else {
+            error = "需要文件路径、行号和评论内容。"
+            return
+        }
+        let commitID = shown.head?.sha ?? ""
+        guard !commitID.isEmpty else {
+            error = "还没有这个合并请求的提交号。"
+            return
+        }
+        do {
+            let review = try await app.client.addReviewComment(
+                owner: repo.owner.login,
+                name: repo.name,
+                number: number,
+                body: reviewBody,
+                commitID: commitID,
+                path: reviewPath,
+                line: line
+            )
+            reviews.append(review)
+            reviewBody = ""
         } catch {
             self.error = lanMessage(error)
         }
@@ -511,18 +580,5 @@ struct NewPullSheet: View {
         } catch {
             self.error = lanMessage(error)
         }
-    }
-}
-
-extension Color {
-    init?(gitHubHex: String) {
-        var hex = gitHubHex.trimmingCharacters(in: .whitespacesAndNewlines)
-        if hex.hasPrefix("#") { hex.removeFirst() }
-        guard hex.count == 6, let value = Int(hex, radix: 16) else { return nil }
-        self.init(
-            red: Double((value >> 16) & 0xFF) / 255,
-            green: Double((value >> 8) & 0xFF) / 255,
-            blue: Double(value & 0xFF) / 255
-        )
     }
 }

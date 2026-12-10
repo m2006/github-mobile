@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		A1000000000000000000000B /* LanCore in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000000C /* LanCore */; };
+		A1000000000000000000001A /* Citadel in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000001B /* Citadel */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -45,6 +46,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1000000000000000000000B /* LanCore in Frameworks */,
+				A1000000000000000000001A /* Citadel in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -88,6 +90,7 @@
 			name = GitHubMobile;
 			packageProductDependencies = (
 				A1000000000000000000000C /* LanCore */,
+				A1000000000000000000001B /* Citadel */,
 			);
 			productName = GitHubMobile;
 			productReference = A10000000000000000000004 /* GitHubMobile.app */;
@@ -119,6 +122,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				A1000000000000000000000D /* XCLocalSwiftPackageReference "LanCore" */,
+				A1000000000000000000001C /* XCRemoteSwiftPackageReference "Citadel" */,
 			);
 			preferredProjectObjectVersion = 70;
 			productRefGroup = A10000000000000000000003 /* Products */;
@@ -199,7 +203,7 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -209,7 +213,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.1;
+				MARKETING_VERSION = 1.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.lan.githubmobile;
 				PRODUCT_NAME = GitHubMobile;
 				SDKROOT = iphoneos;
@@ -231,7 +235,7 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -241,7 +245,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.1;
+				MARKETING_VERSION = 1.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.lan.githubmobile;
 				PRODUCT_NAME = GitHubMobile;
 				SDKROOT = iphoneos;
@@ -278,6 +282,17 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		A1000000000000000000001C /* XCRemoteSwiftPackageReference "Citadel" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/orlandos-nl/Citadel.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.10.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCLocalSwiftPackageReference section */
 		A1000000000000000000000D /* XCLocalSwiftPackageReference "LanCore" */ = {
 			isa = XCLocalSwiftPackageReference;
@@ -290,6 +305,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A1000000000000000000000D /* XCLocalSwiftPackageReference "LanCore" */;
 			productName = LanCore;
+		};
+		A1000000000000000000001B /* Citadel */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A1000000000000000000001C /* XCRemoteSwiftPackageReference "Citadel" */;
+			productName = Citadel;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

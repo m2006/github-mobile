@@ -10,8 +10,9 @@ struct GitHubMobileApp: App {
         let title = UIColor(red: 0.945, green: 0.957, blue: 0.980, alpha: 1)
         let accent = UIColor(red: 0.275, green: 0.878, blue: 0.769, alpha: 1)
         let navigation = UINavigationBarAppearance()
-        navigation.configureWithOpaqueBackground()
-        navigation.backgroundColor = background
+        navigation.configureWithTransparentBackground()
+        navigation.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+        navigation.backgroundColor = background.withAlphaComponent(0.55)
         navigation.titleTextAttributes = [.foregroundColor: title]
         navigation.largeTitleTextAttributes = [.foregroundColor: title]
         UINavigationBar.appearance().standardAppearance = navigation
@@ -20,8 +21,9 @@ struct GitHubMobileApp: App {
         UINavigationBar.appearance().tintColor = accent
 
         let tab = UITabBarAppearance()
-        tab.configureWithOpaqueBackground()
-        tab.backgroundColor = UIColor(red: 0.055, green: 0.067, blue: 0.098, alpha: 1)
+        tab.configureWithTransparentBackground()
+        tab.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+        tab.backgroundColor = UIColor(red: 0.055, green: 0.067, blue: 0.098, alpha: 0.45)
         tab.stackedLayoutAppearance.normal.iconColor = UIColor(white: 0.62, alpha: 1)
         tab.stackedLayoutAppearance.normal.titleTextAttributes = [.foregroundColor: UIColor(white: 0.62, alpha: 1)]
         tab.stackedLayoutAppearance.selected.iconColor = accent
@@ -35,6 +37,7 @@ struct GitHubMobileApp: App {
             RootView()
                 .environmentObject(app)
                 .environmentObject(app.mirrors)
+                .environmentObject(app.routes)
                 .preferredColorScheme(.dark)
                 .tint(LanTheme.accent)
         }
@@ -70,14 +73,19 @@ struct MainShell: View {
     var body: some View {
         TabView {
             NavigationStack {
-                RepoListView(source: .mine)
+                RepoListView()
             }
-            .tabItem { Label("仓库", systemImage: "square.stack.3d.up") }
+            .tabItem { Label("我的仓库", systemImage: "square.stack.3d.up") }
 
             NavigationStack {
-                RepoListView(source: .starred)
+                ExploreView()
             }
-            .tabItem { Label("星标", systemImage: "star") }
+            .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+
+            NavigationStack {
+                NotificationsView()
+            }
+            .tabItem { Label("通知", systemImage: "bell") }
 
             NavigationStack {
                 SettingsView()

@@ -1,5 +1,6 @@
 import Foundation
 import LanCore
+import Network
 import os
 
 struct ListPage<T> {
@@ -74,22 +75,34 @@ enum GitHubClientError: LocalizedError {
 final class GitHubClient {
     private let mirrors: MirrorSettings
     private let tokenBox: TokenBox
-    private let session: URLSession
+    let routeGate: RouteGate
+    private var session: URLSession
     private let redirector = RedirectGuard()
     private let decoder = GitHubDecoder.make()
     private let encoder = JSONEncoder()
     private let log = Logger(subsystem: "app.lan.githubmobile", category: "api")
 
-    init(mirrors: MirrorSettings, tokenBox: TokenBox) {
+    init(mirrors: MirrorSettings, tokenBox: TokenBox, routeGate: RouteGate) {
         self.mirrors = mirrors
         self.tokenBox = tokenBox
+        self.routeGate = routeGate
+        session = URLSession(configuration: .ephemeral)
+        rebuildSession()
+    }
+
+    func rebuildSession() {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
         config.urlCache = nil
         config.waitsForConnectivity = false
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: config)
+        let (mode, port) = routeGate.snapshot()
+        if mode == .ssh, let port {
+            let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
+            config.proxyConfigurations = [ProxyConfiguration(socksv5Proxy: endpoint)]
+        }
+        session = URLSession(configuration: config, delegate: nil, delegateQueue: nil)
     }
 
     func currentUser() async throws -> GHUser { try await get("/user") }
@@ -98,10 +111,11 @@ final class GitHubClient {
 
     func listRepos(page: Int) async throws -> ListPage<GHRepo> {
         let (items, next): ([GHRepo], Int?) = try await fetchPage("/user/repos", query: [
-            URLQueryItem(name: "per_page", value: "50"),
+            URLQueryItem(name: "per_page", value: "100"),
             URLQueryItem(name: "page", value: String(page)),
             URLQueryItem(name: "sort", value: "updated"),
             URLQueryItem(name: "direction", value: "desc"),
+            URLQueryItem(name: "visibility", value: "all"),
             URLQueryItem(name: "affiliation", value: "owner,collaborator,organization_member")
         ])
         return ListPage(items: items, nextPage: next)
@@ -117,7 +131,7 @@ final class GitHubClient {
     }
 
     func searchRepos(query: String, page: Int) async throws -> RepoSearchPage {
-        let (payload, next): (GHRepoSearch, Int?) = try await fetchPage("/search/repositories", authenticated: hasToken, query: [
+        let (payload, next): (GHRepoSearch, Int?) = try await fetchPagePublic("/search/repositories", query: [
             URLQueryItem(name: "q", value: query),
             URLQueryItem(name: "per_page", value: "30"),
             URLQueryItem(name: "page", value: String(page))
@@ -126,7 +140,7 @@ final class GitHubClient {
     }
 
     func repo(owner: String, name: String) async throws -> GHRepo {
-        try await get(repoPath(owner, name), authenticated: hasToken)
+        try await getPublic(repoPath(owner, name))
     }
 
     func updateDescription(owner: String, name: String, description: String) async throws -> GHRepo {
@@ -153,11 +167,11 @@ final class GitHubClient {
     }
 
     func branches(owner: String, name: String) async throws -> [GHBranch] {
-        try await get(repoPath(owner, name, extra: "/branches"), query: [URLQueryItem(name: "per_page", value: "100")], authenticated: hasToken)
+        try await getPublic(repoPath(owner, name, extra: "/branches"), query: [URLQueryItem(name: "per_page", value: "100")])
     }
 
     func commits(owner: String, name: String, sha: String, page: Int) async throws -> ListPage<GHCommit> {
-        let (items, next): ([GHCommit], Int?) = try await fetchPage(repoPath(owner, name, extra: "/commits"), authenticated: hasToken, query: [
+        let (items, next): ([GHCommit], Int?) = try await fetchPagePublic(repoPath(owner, name, extra: "/commits"), query: [
             URLQueryItem(name: "sha", value: sha),
             URLQueryItem(name: "per_page", value: "30"),
             URLQueryItem(name: "page", value: String(page))
@@ -166,7 +180,7 @@ final class GitHubClient {
     }
 
     func commit(owner: String, name: String, sha: String) async throws -> GHCommit {
-        try await get(repoPath(owner, name, extra: "/commits/\(sha)"), authenticated: hasToken)
+        try await getPublic(repoPath(owner, name, extra: "/commits/\(sha)"))
     }
 
     func branchSHA(owner: String, name: String, branch: String) async throws -> String {
@@ -180,11 +194,11 @@ final class GitHubClient {
     }
 
     func readme(owner: String, name: String, ref: String) async throws -> GHContent {
-        try await get(repoPath(owner, name, extra: "/readme"), query: [URLQueryItem(name: "ref", value: ref)], authenticated: hasToken)
+        try await getPublic(repoPath(owner, name, extra: "/readme"), query: [URLQueryItem(name: "ref", value: ref)])
     }
 
     func issues(owner: String, name: String, state: String, page: Int) async throws -> ListPage<GHIssue> {
-        let (items, next): ([GHIssue], Int?) = try await fetchPage(repoPath(owner, name, extra: "/issues"), authenticated: hasToken, query: [
+        let (items, next): ([GHIssue], Int?) = try await fetchPagePublic(repoPath(owner, name, extra: "/issues"), query: [
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "per_page", value: "30"),
             URLQueryItem(name: "page", value: String(page))
@@ -193,7 +207,7 @@ final class GitHubClient {
     }
 
     func issue(owner: String, name: String, number: Int) async throws -> GHIssue {
-        try await get(repoPath(owner, name, extra: "/issues/\(number)"), authenticated: hasToken)
+        try await getPublic(repoPath(owner, name, extra: "/issues/\(number)"))
     }
 
     func createIssue(owner: String, name: String, title: String, body: String) async throws -> GHIssue {
@@ -205,7 +219,7 @@ final class GitHubClient {
     }
 
     func comments(owner: String, name: String, number: Int) async throws -> [GHComment] {
-        try await get(repoPath(owner, name, extra: "/issues/\(number)/comments"), query: [URLQueryItem(name: "per_page", value: "100")], authenticated: hasToken)
+        try await getPublic(repoPath(owner, name, extra: "/issues/\(number)/comments"), query: [URLQueryItem(name: "per_page", value: "100")])
     }
 
     func addComment(owner: String, name: String, number: Int, body: String) async throws -> GHComment {
@@ -213,7 +227,7 @@ final class GitHubClient {
     }
 
     func pulls(owner: String, name: String, state: String, page: Int) async throws -> ListPage<GHPull> {
-        let (items, next): ([GHPull], Int?) = try await fetchPage(repoPath(owner, name, extra: "/pulls"), authenticated: hasToken, query: [
+        let (items, next): ([GHPull], Int?) = try await fetchPagePublic(repoPath(owner, name, extra: "/pulls"), query: [
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "per_page", value: "30"),
             URLQueryItem(name: "page", value: String(page))
@@ -222,11 +236,11 @@ final class GitHubClient {
     }
 
     func pull(owner: String, name: String, number: Int) async throws -> GHPull {
-        try await get(repoPath(owner, name, extra: "/pulls/\(number)"), authenticated: hasToken)
+        try await getPublic(repoPath(owner, name, extra: "/pulls/\(number)"))
     }
 
     func pullFiles(owner: String, name: String, number: Int) async throws -> [GHPullFile] {
-        try await get(repoPath(owner, name, extra: "/pulls/\(number)/files"), query: [URLQueryItem(name: "per_page", value: "100")], authenticated: hasToken)
+        try await getPublic(repoPath(owner, name, extra: "/pulls/\(number)/files"), query: [URLQueryItem(name: "per_page", value: "100")])
     }
 
     func createPull(owner: String, name: String, title: String, head: String, base: String, body: String) async throws -> GHPull {
@@ -248,7 +262,7 @@ final class GitHubClient {
 
     func contents(owner: String, name: String, path: String, ref: String) async throws -> ContentsPayload {
         let extra = path.isEmpty ? "/contents" : "/contents/\(path)"
-        let result = try await request(repoPath(owner, name, extra: extra), method: "GET", query: [URLQueryItem(name: "ref", value: ref)], authenticated: hasToken)
+        let result = try await requestPublic(repoPath(owner, name, extra: extra), query: [URLQueryItem(name: "ref", value: ref)])
         try throwIfBad(result)
         return try ContentsPayload.decode(result.data, decoder: decoder)
     }
@@ -267,6 +281,237 @@ final class GitHubClient {
             json: ["message": message, "sha": sha, "branch": branch]
         )
         try throwIfBad(result)
+    }
+
+    func searchUsers(query: String, page: Int) async throws -> (items: [GHUser], total: Int, nextPage: Int?) {
+        let (payload, next): (GHUserSearch, Int?) = try await fetchPagePublic("/search/users", query: [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "per_page", value: "30"),
+            URLQueryItem(name: "page", value: String(page))
+        ])
+        return (payload.items, payload.totalCount, next)
+    }
+
+    func user(login: String) async throws -> GHUser {
+        try await getPublic("/users/\(login)")
+    }
+
+    func userRepos(login: String, page: Int) async throws -> ListPage<GHRepo> {
+        let (items, next): ([GHRepo], Int?) = try await fetchPagePublic("/users/\(login)/repos", query: [
+            URLQueryItem(name: "per_page", value: "50"),
+            URLQueryItem(name: "page", value: String(page)),
+            URLQueryItem(name: "sort", value: "updated")
+        ])
+        return ListPage(items: items, nextPage: next)
+    }
+
+    func searchCode(query: String, page: Int) async throws -> (items: [GHCodeItem], total: Int, nextPage: Int?) {
+        guard hasToken else {
+            throw GitHubClientError.validation("GitHub 的代码搜索接口规定必须带令牌，公开仓库也一样。令牌只发给 api.github.com。")
+        }
+        let (payload, next): (GHCodeSearch, Int?) = try await fetchPage("/search/code", query: [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "per_page", value: "30"),
+            URLQueryItem(name: "page", value: String(page))
+        ])
+        return (payload.items, payload.totalCount, next)
+    }
+
+    func tags(owner: String, name: String) async throws -> [GHTag] {
+        try await getPublic(repoPath(owner, name, extra: "/tags"), query: [URLQueryItem(name: "per_page", value: "100")])
+    }
+
+    func releases(owner: String, name: String) async throws -> [GHRelease] {
+        try await getPublic(repoPath(owner, name, extra: "/releases"), query: [URLQueryItem(name: "per_page", value: "30")])
+    }
+
+    func workflowRuns(owner: String, name: String) async throws -> [GHWorkflowRun] {
+        let payload: GHWorkflowRuns = try await getPublic(repoPath(owner, name, extra: "/actions/runs"), query: [URLQueryItem(name: "per_page", value: "30")])
+        return payload.workflowRuns
+    }
+
+    func workflowJobs(owner: String, name: String, runID: Int) async throws -> [GHWorkflowJob] {
+        let payload: GHWorkflowJobs = try await getPublic(repoPath(owner, name, extra: "/actions/runs/\(runID)/jobs"))
+        return payload.jobs
+    }
+
+    func notifications() async throws -> [GHNotification] {
+        guard hasToken else { throw GitHubClientError.notSignedIn }
+        return try await get("/notifications", query: [
+            URLQueryItem(name: "all", value: "true"),
+            URLQueryItem(name: "per_page", value: "50")
+        ])
+    }
+
+    func projects(owner: String, name: String) async throws -> [GHProject] {
+        let result = try await request(
+            repoPath(owner, name, extra: "/projects"),
+            method: "GET",
+            query: [URLQueryItem(name: "per_page", value: "30")],
+            authenticated: hasToken,
+            accept: "application/vnd.github.inertia-preview+json"
+        )
+        if result.status == 410 {
+            throw GitHubClientError.http(410, "GitHub 已关闭经典 Projects 的 REST 接口。Projects v2 没有对等的 REST 列表，这里不编造项目。")
+        }
+        try throwIfBad(result)
+        return try decoder.decode([GHProject].self, from: result.data)
+    }
+
+    func wikiPages(owner: String, name: String) async throws -> [GHContent] {
+        let result = try await requestPublic("/repos/\(owner)/\(name).wiki/contents")
+        try throwIfBad(result)
+        if let pages = try? decoder.decode([GHContent].self, from: result.data) {
+            return pages
+        }
+        return []
+    }
+
+    func reviewComments(owner: String, name: String, number: Int) async throws -> [GHReviewComment] {
+        try await getPublic(repoPath(owner, name, extra: "/pulls/\(number)/comments"), query: [URLQueryItem(name: "per_page", value: "100")])
+    }
+
+    func addReviewComment(owner: String, name: String, number: Int, body: String, commitID: String, path: String, line: Int) async throws -> GHReviewComment {
+        guard hasToken else { throw GitHubClientError.notSignedIn }
+        let payload: [String: Any] = [
+            "body": body,
+            "commit_id": commitID,
+            "path": path,
+            "line": line,
+            "side": "RIGHT"
+        ]
+        let result = try await requestObject(repoPath(owner, name, extra: "/pulls/\(number)/comments"), method: "POST", object: payload)
+        try throwIfBad(result)
+        return try decoder.decode(GHReviewComment.self, from: result.data)
+    }
+
+    func commitFiles(owner: String, name: String, branch: String, message: String, files: [(path: String, text: String)]) async throws -> String {
+        guard hasToken else { throw GitHubClientError.notSignedIn }
+        guard !files.isEmpty else { throw GitHubClientError.validation("没有要提交的文件。") }
+        let head = try await branchSHA(owner: owner, name: name, branch: branch)
+        let parent: GitCommitNode = try await get(repoPath(owner, name, extra: "/git/commits/\(head)"))
+        var entries: [[String: String]] = []
+        for file in files {
+            guard Data(file.text.utf8).count <= 700_000 else { throw GitHubClientError.tooLarge }
+            let blob = try await requestObject(repoPath(owner, name, extra: "/git/blobs"), method: "POST", object: [
+                "content": file.text,
+                "encoding": "utf-8"
+            ])
+            try throwIfBad(blob)
+            let sha = try decoder.decode(GitSHA.self, from: blob.data).sha
+            entries.append(["path": file.path, "mode": "100644", "type": "blob", "sha": sha])
+        }
+        let tree = try await requestObject(repoPath(owner, name, extra: "/git/trees"), method: "POST", object: [
+            "base_tree": parent.tree.sha,
+            "tree": entries
+        ])
+        try throwIfBad(tree)
+        let treeSHA = try decoder.decode(GitSHA.self, from: tree.data).sha
+        let commit = try await requestObject(repoPath(owner, name, extra: "/git/commits"), method: "POST", object: [
+            "message": message,
+            "tree": treeSHA,
+            "parents": [head]
+        ])
+        try throwIfBad(commit)
+        let commitSHA = try decoder.decode(GitSHA.self, from: commit.data).sha
+        let updated = try await requestObject(repoPath(owner, name, extra: "/git/refs/heads/\(branch)"), method: "PATCH", object: ["sha": commitSHA])
+        try throwIfBad(updated)
+        return commitSHA
+    }
+
+    func downloadReleaseAsset(from officialURL: URL, fileName: String) async throws -> URL {
+        guard OfficialHosts.isOfficial(officialURL) else { throw GitHubClientError.badURL }
+        let (mode, socksPort) = routeGate.snapshot()
+        if mode == .ssh, socksPort == nil {
+            throw GitHubClientError.validation("SSH 代理还没有连上。到设置里连接你的服务器后再下载。")
+        }
+        let temporary: URL
+        if mode == .mirrors {
+            temporary = try await downloadAssetThroughMirrors(officialURL)
+        } else {
+            temporary = try await downloadAssetDirect(officialURL, allowToken: hasToken)
+        }
+        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let cleaned = fileName.split(separator: "/").last.map(String.init) ?? "download"
+        let destination = folder.appendingPathComponent(cleaned.isEmpty ? "download" : cleaned)
+        if FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.removeItem(at: destination)
+        }
+        try FileManager.default.moveItem(at: temporary, to: destination)
+        return destination
+    }
+
+    private func downloadAssetDirect(_ url: URL, allowToken: Bool) async throws -> URL {
+        var request = URLRequest(url: url)
+        request.setValue("LanGitHub/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        if allowToken, let token = tokenBox.token, !token.isEmpty, OfficialHosts.isOfficial(url) {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        let (location, response) = try await session.download(for: request, delegate: redirector)
+        let kept = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.moveItem(at: location, to: kept)
+        guard let http = response as? HTTPURLResponse else { throw GitHubClientError.badURL }
+        if !(200..<300).contains(http.statusCode) {
+            try? FileManager.default.removeItem(at: kept)
+            if http.statusCode == 401 || http.statusCode == 403 || http.statusCode == 404, !allowToken || tokenBox.token == nil {
+                throw GitHubClientError.validation("这个附件需要令牌。请先在设置里保存令牌，并把线路选成官方直连或我的 SSH。")
+            }
+            throw GitHubClientError.http(http.statusCode, "附件没有下载下来。")
+        }
+        return kept
+    }
+
+    private func downloadAssetThroughMirrors(_ officialURL: URL) async throws -> URL {
+        let snapshot = await mirrors.snapshot()
+        let candidates = Router.candidates(snapshot: snapshot, authenticated: false, now: Date())
+        guard !candidates.isEmpty else { throw GitHubClientError.noRoute }
+        var sawAuthRefusal = false
+        for endpoint in candidates {
+            guard let routed = Router.routedURL(endpoint: endpoint, officialURL: officialURL) else { continue }
+            var request = URLRequest(url: routed)
+            request.timeoutInterval = snapshot.timeoutSeconds
+            request.setValue("LanGitHub/1.0", forHTTPHeaderField: "User-Agent")
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+            do {
+                let (location, response) = try await session.download(for: request, delegate: redirector)
+                let kept = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                try? FileManager.default.moveItem(at: location, to: kept)
+                guard let http = response as? HTTPURLResponse else {
+                    try? FileManager.default.removeItem(at: kept)
+                    continue
+                }
+                let sample: Data = {
+                    guard let handle = try? FileHandle(forReadingFrom: kept) else { return Data() }
+                    let data = try? handle.read(upToCount: 120)
+                    try? handle.close()
+                    return data ?? Data()
+                }()
+                if Failover.shouldTryNext(trust: endpoint.trust, status: http.statusCode, body: sample) {
+                    try? FileManager.default.removeItem(at: kept)
+                    await mirrors.recordFailure(endpoint: endpoint, authenticated: false, host: officialURL.host ?? "", reason: "HTTP \(http.statusCode)")
+                    continue
+                }
+                if !(200..<300).contains(http.statusCode) {
+                    try? FileManager.default.removeItem(at: kept)
+                    if http.statusCode == 401 || http.statusCode == 403 || http.statusCode == 404 {
+                        sawAuthRefusal = true
+                    }
+                    continue
+                }
+                await mirrors.recordSuccess(endpoint: endpoint, authenticated: false)
+                return kept
+            } catch {
+                await mirrors.recordFailure(endpoint: endpoint, authenticated: false, host: officialURL.host ?? "", reason: "下载失败")
+            }
+        }
+        if sawAuthRefusal {
+            if hasToken {
+                throw GitHubClientError.validation("镜像不能携带令牌。请把线路改成「官方直连」或「我的 SSH」后再下载这个附件。")
+            }
+            throw GitHubClientError.validation("这个附件需要令牌。请先在设置里保存令牌，并把线路选成官方直连或我的 SSH。")
+        }
+        throw GitHubClientError.exhausted("附件没有从当前线路下载下来。")
     }
 
     func publicRaw(owner: String, name: String, ref: String, path: String) async throws -> Data {
@@ -322,7 +567,8 @@ final class GitHubClient {
                 body: nil,
                 jsonAPI: false,
                 attach: false,
-                timeout: 10
+                timeout: 10,
+                accept: nil
             )
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             let text = String(data: result.data.prefix(500), encoding: .utf8) ?? ""
@@ -354,6 +600,43 @@ final class GitHubClient {
         catch { throw GitHubClientError.http(result.status, "响应无法解析") }
     }
 
+    private func getPublic<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        let result = try await requestPublic(path, query: query)
+        try throwIfBad(result)
+        do { return try decoder.decode(T.self, from: result.data) }
+        catch { throw GitHubClientError.http(result.status, "响应无法解析") }
+    }
+
+    private func fetchPagePublic<T: Decodable>(_ path: String, query: [URLQueryItem]) async throws -> (T, Int?) {
+        let result = try await requestPublic(path, query: query)
+        try throwIfBad(result)
+        let next = LinkHeader.nextPage(from: result.response.value(forHTTPHeaderField: "Link"))
+        do { return (try decoder.decode(T.self, from: result.data), next) }
+        catch { throw GitHubClientError.http(result.status, "响应无法解析") }
+    }
+
+    /// Public reads try the official API first. If that fails, the same request is
+    /// repeated with no token so mirrors can serve public data.
+    private func requestPublic(_ path: String, query: [URLQueryItem] = []) async throws -> Performed {
+        let url = try apiURL(path, query: query)
+        if hasToken {
+            do {
+                let result = try await request(url: url, method: "GET", authenticated: true, jsonAPI: true, body: nil, accept: nil)
+                if (200...299).contains(result.status) || result.status == 404 || result.status == 409 || result.status == 422 {
+                    return result
+                }
+            } catch {
+                // Official authenticated attempt failed. Public mirrors are next, still without the token.
+            }
+        }
+        return try await request(url: url, method: "GET", authenticated: false, jsonAPI: true, body: nil, accept: nil)
+    }
+
+    private func requestObject(_ path: String, method: String, object: [String: Any]) async throws -> Performed {
+        let data = try JSONSerialization.data(withJSONObject: object)
+        return try await request(url: try apiURL(path, query: []), method: method, authenticated: true, jsonAPI: true, body: data, accept: nil)
+    }
+
     private func sendJSON<T: Decodable>(_ path: String, method: String, body: [String: String]) async throws -> T {
         let result = try await request(path, method: method, json: body)
         try throwIfBad(result)
@@ -374,7 +657,8 @@ final class GitHubClient {
         query: [URLQueryItem] = [],
         authenticated: Bool = true,
         json: [String: String]? = nil,
-        encoded: (any Encodable)? = nil
+        encoded: (any Encodable)? = nil,
+        accept: String? = nil
     ) async throws -> Performed {
         let body: Data?
         if let json {
@@ -384,14 +668,21 @@ final class GitHubClient {
         } else {
             body = nil
         }
-        return try await request(url: try apiURL(path, query: query), method: method, authenticated: authenticated, jsonAPI: true, body: body)
+        return try await request(url: try apiURL(path, query: query), method: method, authenticated: authenticated, jsonAPI: true, body: body, accept: accept)
     }
 
-    private func request(url: URL, method: String, authenticated: Bool, jsonAPI: Bool, body: Data?) async throws -> Performed {
+    private func request(url: URL, method: String, authenticated: Bool, jsonAPI: Bool, body: Data?, accept: String? = nil) async throws -> Performed {
+        let (mode, socksPort) = routeGate.snapshot()
+        if mode == .ssh && socksPort == nil {
+            throw GitHubClientError.validation("SSH 代理还没有连上。到设置里填写你自己的服务器并连接。")
+        }
         if authenticated, tokenBox.token == nil { throw GitHubClientError.notSignedIn }
         let authed = authenticated && tokenBox.token != nil
         let snapshot = await mirrors.snapshot()
-        let candidates = Router.candidates(snapshot: snapshot, authenticated: authed, now: Date())
+        var candidates = Router.candidates(snapshot: snapshot, authenticated: authed, now: Date())
+        if mode != .mirrors {
+            candidates = candidates.filter { $0.trust == .official }
+        }
         guard !candidates.isEmpty else { throw GitHubClientError.noRoute }
         var notes: [String] = []
         for endpoint in candidates {
@@ -404,7 +695,8 @@ final class GitHubClient {
                     body: body,
                     jsonAPI: jsonAPI,
                     attach: attach,
-                    timeout: snapshot.timeoutSeconds
+                    timeout: snapshot.timeoutSeconds,
+                    accept: accept
                 )
                 if Failover.shouldTryNext(trust: endpoint.trust, status: performed.status, body: performed.data) {
                     let reason = "HTTP \(performed.status)"
@@ -432,7 +724,8 @@ final class GitHubClient {
         body: Data?,
         jsonAPI: Bool,
         attach: Bool,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        accept: String?
     ) async throws -> Performed {
         guard let routed = Router.routedURL(endpoint: endpoint, officialURL: url) else {
             throw GitHubClientError.badURL
@@ -442,7 +735,9 @@ final class GitHubClient {
         request.timeoutInterval = timeout
         request.httpBody = body
         request.setValue("LanGitHub/1.0", forHTTPHeaderField: "User-Agent")
-        if jsonAPI {
+        if let accept {
+            request.setValue(accept, forHTTPHeaderField: "Accept")
+        } else if jsonAPI {
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         } else {
@@ -528,6 +823,12 @@ final class GitHubClient {
     private func encodeSlashes(_ path: String) -> String {
         path.split(separator: "/").map { pathPiece(String($0)) }.joined(separator: "/")
     }
+}
+
+private struct GitSHA: Decodable { var sha: String }
+private struct GitCommitNode: Decodable {
+    struct Tree: Decodable { var sha: String }
+    var tree: Tree
 }
 
 private struct Performed {

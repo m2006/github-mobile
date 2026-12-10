@@ -164,7 +164,7 @@ struct FileScreen: View {
                 }
             } else if let text {
                 if !note.isEmpty {
-                    Text(note).font(.footnote).foregroundStyle(LanTheme.star).padding(.horizontal, 16).padding(.top, 8)
+                    Text(note).font(.footnote).foregroundStyle(LanTheme.secondary).padding(.horizontal, 16).padding(.top, 8)
                 }
                 CodeCanvas(text: text, path: path)
             }
@@ -284,7 +284,7 @@ struct CodeCanvas: View {
                 if clipped {
                     Text("文件较长，只高亮前 2500 行。")
                         .font(.caption)
-                        .foregroundStyle(LanTheme.star)
+                        .foregroundStyle(LanTheme.secondary)
                         .padding(.bottom, 8)
                 }
                 ForEach(lines) { line in
@@ -416,17 +416,33 @@ struct FileCommitView: View {
                     .background(LanTheme.card)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            Text(createBranch ? "会先从 \(branch) 拉出分支，再提交这一个文件。" : "提交到 \(branch)。一次只提交当前文件。")
+            Text(createBranch ? "会先从 \(branch) 拉出分支，再提交这一个文件。" : "「提交这个文件」只提交当前文件。「加入本次提交」可把多个文件合成一次提交。")
                 .font(.caption)
                 .foregroundStyle(LanTheme.tertiary)
+            Button("加入本次提交") { stageCurrent() }
+                .buttonStyle(QuietButtonStyle())
             Button { Task { await commit() } } label: {
-                if busy { ProgressView().tint(LanTheme.accentInk) } else { Text("提交") }
+                if busy { ProgressView().tint(LanTheme.accentInk) } else { Text("提交这个文件") }
             }
             .buttonStyle(PrimaryButtonStyle(enabled: !busy))
             .disabled(busy)
+            if !app.drafts.isEmpty {
+                NavigationLink { ChangesView() } label: { Text("查看 \(app.drafts.count) 个待提交文件") }
+                    .font(.footnote.weight(.semibold))
+            }
         }
         .padding(12)
         .background(LanTheme.bgRaised)
+    }
+
+    private func stageCurrent() {
+        guard let path = resolvedPath() else {
+            error = "路径不能为空，也不能包含 .."
+            return
+        }
+        app.stage(FileDraft(owner: repo.owner.login, repo: repo.name, branch: branch, path: path, text: text))
+        error = ""
+        app.flash(app.tokenSaved ? "已加入本次提交" : "已加入本次提交。真正提交时需要令牌，现在还没有。")
     }
 
     private func commit() async {

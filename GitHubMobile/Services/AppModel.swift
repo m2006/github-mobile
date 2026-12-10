@@ -6,20 +6,25 @@ import LanCore
 @MainActor
 final class AppModel: ObservableObject {
     let mirrors: MirrorSettings
+    let routes: RouteCenter
     let client: GitHubClient
     private let tokenBox: TokenBox
     @Published private(set) var tokenSaved = false
     @Published var user: GHUser?
     @Published var banner: String?
     @Published var bannerGood = true
+    @Published var drafts: [FileDraft] = []
     private var bannerTask: Task<Void, Never>?
 
     init() {
         let mirrors = MirrorSettings()
         let box = TokenBox()
+        let gate = RouteGate()
+        let client = GitHubClient(mirrors: mirrors, tokenBox: box, routeGate: gate)
         self.mirrors = mirrors
         self.tokenBox = box
-        self.client = GitHubClient(mirrors: mirrors, tokenBox: box)
+        self.client = client
+        self.routes = RouteCenter(gate: gate, client: client)
         if let saved = KeychainStore.load() {
             box.token = saved
             tokenSaved = true
@@ -64,6 +69,18 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    func stage(_ draft: FileDraft) {
+        if let index = drafts.firstIndex(where: { $0.id == draft.id }) {
+            drafts[index] = draft
+        } else {
+            drafts.append(draft)
+        }
+    }
+
+    func unstage(_ id: String) {
+        drafts.removeAll { $0.id == id }
+    }
+
     func refreshUser() async {
         guard tokenSaved else { return }
         if let user = try? await client.currentUser() {
@@ -81,6 +98,15 @@ final class AppModel: ObservableObject {
             banner = nil
         }
     }
+}
+
+struct FileDraft: Identifiable, Equatable {
+    var owner: String
+    var repo: String
+    var branch: String
+    var path: String
+    var text: String
+    var id: String { "\(owner)/\(repo)@\(branch):\(path)" }
 }
 
 enum BranchMemory {

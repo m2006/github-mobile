@@ -5,20 +5,19 @@ import LanCore
 struct RepoListView: View {
     enum Source { case mine, starred }
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var mirrors: MirrorSettings
-    var source: Source
+    @State private var source: Source
+
+    init(source: Source = .mine) {
+        _source = State(initialValue: source)
+    }
     @State private var repos: [GHRepo] = []
-    @State private var remote: [GHRepo] = []
     @State private var query = ""
-    @State private var searching = false
     @State private var nextPage: Int?
-    @State private var remoteNext: Int?
     @State private var loading = false
     @State private var error = ""
     @State private var showCreate = false
 
     private var shown: [GHRepo] {
-        if searching { return remote }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return repos }
         return repos.filter {
@@ -31,34 +30,25 @@ struct RepoListView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                connectionChip
-                if !(source == .starred && !app.tokenSaved) {
+                LineStatusBar()
+                Picker("范围", selection: $source) {
+                    Text("我的").tag(Source.mine)
+                    Text("星标").tag(Source.starred)
+                }
+                .pickerStyle(.segmented)
+                if app.tokenSaved {
                     searchField
                 }
-                if searching {
-                    HStack {
-                        Text(remote.isEmpty && !loading ? "没有匹配的公开仓库" : "公开仓库")
-                            .font(.subheadline)
-                            .foregroundStyle(LanTheme.secondary)
-                        Spacer()
-                        Button(app.tokenSaved ? "回到我的仓库" : "清空") {
-                            searching = false
-                            remote = []
-                            query = ""
-                        }
-                        .font(.subheadline.weight(.semibold))
-                    }
-                }
                 if source == .starred && !app.tokenSaved {
-                    StatusBlock(title: "星标需要令牌", message: "没有保存令牌。公开仓库可以在「仓库」里搜索，代码和 README 不用登录。")
+                    StatusBlock(title: "星标需要令牌", message: "没有保存令牌。公开仓库、用户和代码请到「搜索」。")
                 } else if loading && shown.isEmpty {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                 } else if !error.isEmpty && shown.isEmpty {
                     StatusBlock(title: "没有加载出来", message: error) { Task { await reload() } }
                 } else if shown.isEmpty {
                     StatusBlock(
-                        title: guestMine ? "搜索公开仓库" : (source == .mine ? "还没有仓库" : "还没有星标"),
-                        message: guestMine ? "不用登录。输入名字后搜索，可以看公开的代码和 README。我的仓库、私有仓库和提交修改需要令牌。" : (source == .mine ? "点右上角新建一个，或换个关键词。" : "在仓库页点星标后会出现在这里。")
+                        title: guestMine ? "我的仓库需要令牌" : (source == .mine ? "还没有仓库" : "还没有星标"),
+                        message: guestMine ? "这里只列你自己的仓库。公开仓库、用户和代码在「搜索」。" : (source == .mine ? "点右上角新建一个，或换个过滤词。" : "在仓库页点星标后会出现在这里。")
                     )
                 } else {
                     ForEach(shown) { repo in
@@ -66,7 +56,20 @@ struct RepoListView: View {
                             .buttonStyle(.plain)
                     }
                 }
-                if let page = searching ? remoteNext : nextPage, !shown.isEmpty {
+                if source == .mine && app.tokenSaved && !repos.isEmpty && repos.allSatisfy({ !$0.isPrivate }) {
+                    Text("列表里现在没有私有仓库。私有仓库需要带 repo 权限的令牌。公开内容在「搜索」。")
+                        .font(.caption)
+                        .foregroundStyle(LanTheme.tertiary)
+                }
+                if !app.drafts.isEmpty {
+                    NavigationLink { ChangesView() } label: {
+                        Text("\(app.drafts.count) 个文件待提交")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(QuietButtonStyle())
+                }
+                if let page = nextPage, !shown.isEmpty {
                     Button(loading ? "加载中" : "加载更多") { Task { await loadMore(page) } }
                         .buttonStyle(QuietButtonStyle())
                         .disabled(loading)
@@ -76,7 +79,7 @@ struct RepoListView: View {
             .padding(.bottom, 28)
         }
         .lanScreen()
-        .navigationTitle(guestMine ? "公开仓库" : (source == .mine ? "仓库" : "星标"))
+        .navigationTitle(source == .mine ? "我的仓库" : "星标")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             if source == .mine {
@@ -87,19 +90,17 @@ struct RepoListView: View {
                 }
             }
         }
-        .refreshable {
-            if guestMine {
-                if searching { await search() }
-            } else {
-                await reload()
-            }
-        }
+        .refreshable { await reload() }
         .task {
             guard app.tokenSaved, repos.isEmpty else { return }
             await reload()
         }
         .onChange(of: app.tokenSaved) { _, signedIn in
             if signedIn { Task { await reload() } }
+        }
+        .onChange(of: source) { _, _ in
+            repos = []
+            Task { await reload() }
         }
         .sheet(isPresented: $showCreate) {
             CreateRepoSheet { Task { await reload() } }
@@ -108,32 +109,15 @@ struct RepoListView: View {
 
     private var guestMine: Bool { source == .mine && !app.tokenSaved }
 
-    private var connectionChip: some View {
-        let endpoint = app.tokenSaved ? mirrors.authEndpoint : mirrors.publicEndpoint
-        let cooling = (mirrors.apiCooldownUntil ?? .distantPast) > Date()
-        let text = app.tokenSaved
-            ? (cooling ? "官方 API 刚才失败，90 秒内改文件仍会再试官方" : "登录走 \(endpoint?.name ?? "官方 GitHub")")
-            : "未登录。公开内容按镜像顺序读取，不发送令牌。"
-        return HStack(spacing: 8) {
-            Circle()
-                .fill(app.tokenSaved && !cooling ? LanTheme.accent : LanTheme.star)
-                .frame(width: 8, height: 8)
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(LanTheme.secondary)
-            Spacer()
-        }
-    }
-
     private var searchField: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(LanTheme.tertiary)
-                TextField(guestMine ? "搜索公开仓库，例如 swift" : (source == .mine ? "过滤我的仓库" : "过滤星标"), text: $query)
+                TextField(source == .mine ? "过滤我的仓库" : "过滤星标", text: $query)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 if !query.isEmpty {
-                    Button { query = ""; searching = false } label: {
+                    Button { query = "" } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(LanTheme.tertiary)
                     }
                     .buttonStyle(.plain)
@@ -142,17 +126,17 @@ struct RepoListView: View {
             .padding(12)
             .background(LanTheme.card)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            if source == .mine, query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
-                Button(searching ? "重新搜索" : (guestMine ? "搜索公开仓库" : "在整个 GitHub 搜索")) { Task { await search() } }
-                    .font(.subheadline.weight(.semibold))
-            }
         }
     }
 
     private func reload() async {
+        guard app.tokenSaved else {
+            repos = []
+            error = ""
+            return
+        }
         loading = true
         error = ""
-        searching = false
         defer { loading = false }
         do {
             let page = source == .mine ? try await app.client.listRepos(page: 1) : try await app.client.listStarred(page: 1)
@@ -167,31 +151,11 @@ struct RepoListView: View {
         loading = true
         defer { loading = false }
         do {
-            if searching {
-                let result = try await app.client.searchRepos(query: query, page: page)
-                remote.append(contentsOf: result.items)
-                remoteNext = result.nextPage
-            } else {
-                let result = source == .mine ? try await app.client.listRepos(page: page) : try await app.client.listStarred(page: page)
-                repos.append(contentsOf: result.items)
-                nextPage = result.nextPage
-            }
+            let result = source == .mine ? try await app.client.listRepos(page: page) : try await app.client.listStarred(page: page)
+            repos.append(contentsOf: result.items)
+            nextPage = result.nextPage
         } catch {
             app.flash(lanMessage(error), good: false)
-        }
-    }
-
-    private func search() async {
-        loading = true
-        error = ""
-        defer { loading = false }
-        do {
-            let result = try await app.client.searchRepos(query: query, page: 1)
-            remote = result.items
-            remoteNext = result.nextPage
-            searching = true
-        } catch {
-            self.error = lanMessage(error)
         }
     }
 }
@@ -255,7 +219,7 @@ struct RepoDetailView: View {
                 Button { Task { await toggleStar() } } label: {
                     Image(systemName: starred ? "star.fill" : "star")
                         .font(.title3)
-                        .foregroundStyle(starred ? LanTheme.star : LanTheme.secondary)
+                        .foregroundStyle(starred ? LanTheme.accent : LanTheme.secondary)
                         .frame(width: 40, height: 40)
                         .background(LanTheme.bgRaised)
                         .clipShape(Circle())
@@ -271,11 +235,11 @@ struct RepoDetailView: View {
             }
             .font(.subheadline.weight(.semibold))
             HStack(spacing: 8) {
-                Pill(text: shown.isPrivate ? "私有" : "公开", color: shown.isPrivate ? LanTheme.purple : LanTheme.green)
+                Pill(text: shown.isPrivate ? "私有" : "公开", color: LanTheme.accent)
                 if let language = shown.language {
-                    Pill(text: language, color: LanTheme.languageColor(language))
+                    Pill(text: language, color: LanTheme.accent)
                 }
-                Pill(text: "默认 \(shown.defaultBranch)", color: LanTheme.blue)
+                Pill(text: "默认 \(shown.defaultBranch)", color: LanTheme.accent)
             }
             HStack(spacing: 16) {
                 Label(lanCount(shown.stargazersCount), systemImage: "star")
@@ -289,39 +253,44 @@ struct RepoDetailView: View {
     }
 
     private var actionGrid: some View {
-        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-        return LazyVGrid(columns: columns, spacing: 10) {
-            actionLink("代码", "chevron.left.forwardslash.chevron.right", LanTheme.accent) {
+        VStack(spacing: 8) {
+            actionLink("代码", "chevron.left.forwardslash.chevron.right") {
                 CodeBrowser(repo: shown, branch: BranchMemory.branch(for: shown.fullName, fallback: shown.defaultBranch), path: "")
             }
-            actionLink("议题", "circle.circle", LanTheme.green) { IssueListView(repo: shown) }
-            actionLink("合并请求", "arrow.triangle.merge", LanTheme.blue) { PullListView(repo: shown) }
-            actionLink("分支", "arrow.triangle.branch", LanTheme.star) { BranchListView(repo: shown) }
-            actionLink("提交", "point.topleft.down.to.point.bottomright.curvepath", LanTheme.purple) {
+            actionLink("说明", "text.alignleft") { ReadmeView(repo: shown) }
+            actionLink("发行版", "shippingbox", subtitle: "版本说明和附件") { ReleasesView(repo: shown) }
+            actionLink("提交", "point.topleft.down.to.point.bottomright.curvepath") {
                 CommitListView(repo: shown, branch: BranchMemory.branch(for: shown.fullName, fallback: shown.defaultBranch))
             }
-            actionLink("说明", "text.alignleft", LanTheme.secondary) { ReadmeView(repo: shown) }
+            actionLink("分支", "arrow.triangle.branch") { BranchListView(repo: shown) }
+            actionLink("标签", "tag") { TagsView(repo: shown) }
+            actionLink("议题", "circle.circle") { IssueListView(repo: shown) }
+            actionLink("合并请求", "arrow.triangle.merge") { PullListView(repo: shown) }
+            actionLink("Actions", "play.circle") { ActionsListView(repo: shown) }
+            actionLink("Wiki", "book") { WikiView(repo: shown) }
+            actionLink("项目", "rectangle.3.group") { ProjectsView(repo: shown) }
         }
     }
 
-    private func actionLink<Destination: View>(_ title: String, _ symbol: String, _ tint: Color, @ViewBuilder destination: () -> Destination) -> some View {
+    private func actionLink<Destination: View>(_ title: String, _ symbol: String, subtitle: String? = nil, @ViewBuilder destination: () -> Destination) -> some View {
         NavigationLink {
             destination()
         } label: {
-            VStack(spacing: 8) {
+            HStack(spacing: 12) {
                 Image(systemName: symbol)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 42, height: 42)
-                    .background(tint.opacity(0.14))
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(LanTheme.text)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(LanTheme.accent)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(.semibold)).foregroundStyle(LanTheme.text)
+                    if let subtitle {
+                        Text(subtitle).font(.caption).foregroundStyle(LanTheme.tertiary)
+                    }
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(LanTheme.tertiary)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(LanTheme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(LanTheme.stroke, lineWidth: 1))
+            .lanCard(padding: 12, radius: 16)
         }
         .buttonStyle(.plain)
     }
@@ -556,7 +525,7 @@ struct BranchListView: View {
                                 }
                             }
                             Spacer()
-                            if branch.protected { Pill(text: "保护", color: LanTheme.star) }
+                            if branch.protected { Pill(text: "保护", color: LanTheme.accent) }
                             if branch.name == current {
                                 Image(systemName: "checkmark").foregroundStyle(LanTheme.accent)
                             }
