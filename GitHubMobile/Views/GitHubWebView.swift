@@ -14,6 +14,7 @@ struct GitHubWebScreen: View {
     @State private var page: String
     @State private var phase: WebPhase = .loading
     @State private var reloadToken = 0
+    @StateObject private var translator = WebPageTranslator()
 
     init(kind: WebScreenKind = .browse) {
         self.kind = kind
@@ -27,13 +28,15 @@ struct GitHubWebScreen: View {
                 .foregroundStyle(LanTheme.secondary)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
+            translationBar
             ZStack {
                 GitHubWebView(
                     url: URL(string: page) ?? URL(string: "https://github.com")!,
                     socksPort: proxyPort,
                     proxyExpected: routes.mode == .ssh,
                     reloadToken: reloadToken,
-                    phase: $phase
+                    phase: $phase,
+                    translator: translator
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if routes.mode == .ssh && routes.socksPort == nil {
@@ -53,12 +56,36 @@ struct GitHubWebScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .lanScreen()
+        .modifier(LocalTranslationHost(translator: translator))
         .navigationTitle(kind == .emailLogin ? "邮箱登录" : "网页端")
         .navigationBarTitleDisplayMode(.inline)
     }
 
     private var proxyPort: UInt16? {
         routes.mode == .ssh ? routes.socksPort : nil
+    }
+
+    private var translationBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                translator.toggle()
+            } label: {
+                Label(translator.buttonTitle, systemImage: "translate")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            if let status = translator.status {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(LanTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if translator.enabled && translator.working {
+                Text("正在用手机本地的 Apple 翻译把网页译成中文…")
+                    .font(.caption)
+                    .foregroundStyle(LanTheme.secondary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
     }
 
     private var banner: String {
@@ -112,6 +139,7 @@ struct GitHubWebView: UIViewRepresentable {
     var proxyExpected: Bool
     var reloadToken: Int
     @Binding var phase: WebPhase
+    var translator: WebPageTranslator
 
     func makeCoordinator() -> Coordinator {
         Coordinator(phase: $phase)
@@ -123,11 +151,24 @@ struct GitHubWebView: UIViewRepresentable {
         let store = WKWebsiteDataStore.default()
         applyProxy(to: store, port: socksPort)
         configuration.websiteDataStore = store
+        // 网页翻译脚本：每个页面加载后注入，只收集文字交给本机 Apple 翻译，不联网翻译。
+        let translationScript = WKUserScript(
+            source: WebPageTranslationScript.source,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        )
+        configuration.userContentController.addUserScript(translationScript)
+        configuration.userContentController.add(
+            WeakScriptMessageHandler(translator),
+            name: "lanTranslate"
+        )
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.isOpaque = false
         web.backgroundColor = .clear
         web.scrollView.backgroundColor = .clear
         web.navigationDelegate = context.coordinator
+        context.coordinator.translator = translator
+        translator.webView = web
         context.coordinator.appliedPort = socksPort
         context.coordinator.appliedReload = reloadToken
         context.coordinator.proxyExpected = proxyExpected
@@ -143,6 +184,10 @@ struct GitHubWebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.phase = $phase
         context.coordinator.proxyExpected = proxyExpected
+        context.coordinator.translator = translator
+        if translator.webView !== webView {
+            translator.webView = webView
+        }
         let portChanged = context.coordinator.appliedPort != socksPort
         let reloadRequested = context.coordinator.appliedReload != reloadToken
         guard portChanged || reloadRequested else { return }
@@ -172,6 +217,7 @@ struct GitHubWebView: UIViewRepresentable {
         var appliedPort: UInt16?
         var appliedReload = 0
         var proxyExpected = false
+        weak var translator: WebPageTranslator?
 
         init(phase: Binding<WebPhase>) {
             self.phase = phase
@@ -189,6 +235,7 @@ struct GitHubWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             setPhase(.ready)
+            translator?.pageDidFinishLoading()
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -226,4 +273,17 @@ private func webFailure(_ error: Error, proxyExpected: Bool) -> String {
         }
     }
     return "网页没有打开。可以在设置里改成「我的 SSH」，连上你自己的服务器后再试。"
+}
+
+/// 避免 WKUserContentController 强引用翻译器造成循环引用。
+final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var delegate: WKScriptMessageHandler?
+
+    init(_ delegate: WKScriptMessageHandler) {
+        self.delegate = delegate
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        delegate?.userContentController(userContentController, didReceive: message)
+    }
 }
