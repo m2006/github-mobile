@@ -465,5 +465,5 @@ private struct ResourceList<Content: View>: View {
 }
 
 private func resourceList<Content: View>(title: String, error: String, isEmpty: Bool, empty: String, @ViewBuilder content: () -> Content) -> some View {
-    ResourceList(title: title, error: error, isEmpty: isEmpty, empty: empty, content: content())
+    ResourceList(title: title, error: error, isEmpty: isEmpty, empty: empty, content: content)
 }

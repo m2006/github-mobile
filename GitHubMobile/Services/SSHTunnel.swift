@@ -351,14 +351,14 @@ private enum OpenSSHPrivateKey {
         let cipher = try takeString(&bytes)
         let kdf = try takeString(&bytes)
         _ = try takeString(&bytes)
-        guard cipher == "none", kdf == "none" else { throw SSHTunnelError.message("私钥有口令，当前只接受未加密私钥。") }
+        guard cipher == Array("none".utf8), kdf == Array("none".utf8) else { throw SSHTunnelError.message("私钥有口令，当前只接受未加密私钥。") }
         guard takeU32(&bytes) == 1 else { throw SSHTunnelError.message("私钥格式不对。") }
         _ = try takeString(&bytes)
         var secret = [UInt8](try takeString(&bytes))
         _ = takeU32(&secret)
         _ = takeU32(&secret)
         let kind = try takeString(&secret)
-        guard kind == "ssh-ed25519" else { throw SSHTunnelError.message("不是 Ed25519。") }
+        guard kind == Array("ssh-ed25519".utf8) else { throw SSHTunnelError.message("不是 Ed25519。") }
         _ = try takeString(&secret)
         let priv = try takeString(&secret)
         guard priv.count >= 32 else { throw SSHTunnelError.message("Ed25519 私钥太短。") }
