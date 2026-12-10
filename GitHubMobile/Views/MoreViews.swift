@@ -346,8 +346,7 @@ struct ChangesView: View {
                     }
                     TextField("提交说明", text: $message)
                         .padding(12)
-                        .background(LanTheme.card)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .lanGlassField(radius: 12)
                     if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(LanTheme.danger) }
                     Button { Task { await commitAll() } } label: {
                         if busy { ProgressView().tint(LanTheme.accentInk) } else { Text("提交全部") }

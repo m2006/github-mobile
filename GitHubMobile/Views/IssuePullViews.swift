@@ -146,14 +146,13 @@ struct IssueDetailView: View {
             TextField("写评论", text: $draft, axis: .vertical)
                 .lineLimit(1...4)
                 .padding(10)
-                .background(LanTheme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .lanGlassField(radius: 12)
             Button(busy ? "…" : "发送") { Task { await send() } }
                 .font(.subheadline.weight(.bold))
                 .disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(12)
-        .background(LanTheme.bgRaised)
+        .lanGlassPanel(radius: 16)
     }
 
     private func load() async {
@@ -209,13 +208,11 @@ struct NewIssueSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     TextField("标题", text: $title)
                         .padding(12)
-                        .background(LanTheme.card)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .lanGlassField(radius: 14)
                     TextField("说明", text: $bodyText, axis: .vertical)
                         .lineLimit(5...10)
                         .padding(12)
-                        .background(LanTheme.card)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .lanGlassField(radius: 14)
                     if !error.isEmpty { Text(error).foregroundStyle(LanTheme.danger).font(.footnote) }
                     Button { Task { await create() } } label: {
                         if busy { ProgressView().tint(LanTheme.accentInk) } else { Text("发布议题") }
@@ -390,8 +387,7 @@ struct PullDetailView: View {
                             .foregroundStyle(LanTheme.tertiary)
                     }
                     .padding(12)
-                    .background(LanTheme.card)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .lanGlassField(radius: 16)
                     ForEach(comments) { comment in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(comment.user?.login ?? "某人").font(.subheadline.weight(.semibold))
@@ -411,14 +407,13 @@ struct PullDetailView: View {
                 TextField("写评论", text: $draft, axis: .vertical)
                     .lineLimit(1...4)
                     .padding(10)
-                    .background(LanTheme.card)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .lanGlassField(radius: 12)
                 Button("发送") { Task { await send() } }
                     .font(.subheadline.weight(.bold))
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(12)
-            .background(LanTheme.bgRaised)
+            .lanGlassPanel(radius: 16)
         }
         .lanScreen()
         .navigationTitle("合并请求")
@@ -513,27 +508,23 @@ struct NewPullSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     TextField("标题", text: $title)
                         .padding(12)
-                        .background(LanTheme.card)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .lanGlassField(radius: 14)
                     TextField("说明", text: $bodyText, axis: .vertical)
                         .lineLimit(4...8)
                         .padding(12)
-                        .background(LanTheme.card)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .lanGlassField(radius: 14)
                     Text("从").font(.caption).foregroundStyle(LanTheme.tertiary)
                     TextField("head 分支", text: $head)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .padding(12)
-                        .background(LanTheme.card)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .lanGlassField(radius: 14)
                     Text("合并到").font(.caption).foregroundStyle(LanTheme.tertiary)
                     TextField("base 分支", text: $base)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .padding(12)
-                        .background(LanTheme.card)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .lanGlassField(radius: 14)
                     if !branches.isEmpty {
                         Text("已有分支：" + branches.prefix(8).map(\.name).joined(separator: "、"))
                             .font(.caption)

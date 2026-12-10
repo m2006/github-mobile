@@ -44,8 +44,7 @@ struct ExploreView: View {
                     }
                 }
                 .padding(12)
-                .background(LanTheme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .lanGlassField(radius: 14)
                 if query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
                     Button(loading ? "搜索中" : "搜索") { Task { await search() } }
                         .buttonStyle(QuietButtonStyle())

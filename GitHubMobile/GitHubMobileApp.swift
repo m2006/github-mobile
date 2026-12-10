@@ -12,7 +12,7 @@ struct GitHubMobileApp: App {
         let navigation = UINavigationBarAppearance()
         navigation.configureWithTransparentBackground()
         navigation.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-        navigation.backgroundColor = background.withAlphaComponent(0.55)
+        navigation.backgroundColor = background.withAlphaComponent(0.35)
         navigation.titleTextAttributes = [.foregroundColor: title]
         navigation.largeTitleTextAttributes = [.foregroundColor: title]
         UINavigationBar.appearance().standardAppearance = navigation
@@ -23,7 +23,7 @@ struct GitHubMobileApp: App {
         let tab = UITabBarAppearance()
         tab.configureWithTransparentBackground()
         tab.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-        tab.backgroundColor = UIColor(red: 0.055, green: 0.067, blue: 0.098, alpha: 0.45)
+        tab.backgroundColor = UIColor(red: 0.055, green: 0.067, blue: 0.098, alpha: 0.28)
         tab.stackedLayoutAppearance.normal.iconColor = UIColor(white: 0.62, alpha: 1)
         tab.stackedLayoutAppearance.normal.titleTextAttributes = [.foregroundColor: UIColor(white: 0.62, alpha: 1)]
         tab.stackedLayoutAppearance.selected.iconColor = accent
@@ -46,6 +46,7 @@ struct GitHubMobileApp: App {
 
 struct RootView: View {
     @EnvironmentObject private var app: AppModel
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -65,6 +66,11 @@ struct RootView: View {
         .animation(.easeOut(duration: 0.2), value: app.banner)
         .task {
             await app.refreshUser()
+            await app.routes.autoConnectIfNeeded()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await app.routes.autoConnectIfNeeded() }
         }
     }
 }

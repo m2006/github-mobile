@@ -35,8 +35,7 @@ struct CodeBrowser: View {
                         .autocorrectionDisabled()
                 }
                 .padding(10)
-                .background(LanTheme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .lanGlassField(radius: 12)
                 if loading && items.isEmpty {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
                 } else if !error.isEmpty {
@@ -100,8 +99,7 @@ struct CodeBrowser: View {
         }
         .padding(.vertical, 10)
         .padding(.horizontal, 12)
-        .background(LanTheme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .lanGlassField(radius: 14)
     }
 
     private func symbol(_ item: GHContent) -> String {
@@ -368,7 +366,7 @@ struct FileCommitView: View {
                     .autocorrectionDisabled()
                     .font(.system(.subheadline, design: .monospaced))
                     .padding(12)
-                    .background(LanTheme.card)
+                    .lanGlassField(radius: 12)
                     .padding(.horizontal, 12)
                     .padding(.top, 8)
             } else {
@@ -405,16 +403,14 @@ struct FileCommitView: View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("提交说明", text: $message)
                 .padding(10)
-                .background(LanTheme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .lanGlassField(radius: 12)
             Toggle("提交到新分支", isOn: $createBranch).tint(LanTheme.accent)
             if createBranch {
                 TextField("新分支名", text: $newBranch)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .padding(10)
-                    .background(LanTheme.card)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .lanGlassField(radius: 12)
             }
             Text(createBranch ? "会先从 \(branch) 拉出分支，再提交这一个文件。" : "「提交这个文件」只提交当前文件。「加入本次提交」可把多个文件合成一次提交。")
                 .font(.caption)
@@ -432,7 +428,7 @@ struct FileCommitView: View {
             }
         }
         .padding(12)
-        .background(LanTheme.bgRaised)
+        .lanGlassPanel(radius: 16)
     }
 
     private func stageCurrent() {

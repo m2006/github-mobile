@@ -2,12 +2,23 @@ import Network
 import SwiftUI
 import WebKit
 
+enum WebScreenKind {
+    case browse
+    case emailLogin
+}
+
 struct GitHubWebScreen: View {
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var routes: RouteCenter
-    @State private var page = "https://github.com"
+    var kind: WebScreenKind = .browse
+    @State private var page: String
     @State private var phase: WebPhase = .loading
     @State private var reloadToken = 0
+
+    init(kind: WebScreenKind = .browse) {
+        self.kind = kind
+        _page = State(initialValue: kind == .emailLogin ? "https://github.com/login" : "https://github.com")
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,7 +53,7 @@ struct GitHubWebScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .lanScreen()
-        .navigationTitle("网页端")
+        .navigationTitle(kind == .emailLogin ? "邮箱登录" : "网页端")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -51,13 +62,19 @@ struct GitHubWebScreen: View {
     }
 
     private var banner: String {
+        if kind == .emailLogin {
+            if routes.mode == .ssh && routes.socksPort == nil {
+                return "这是 GitHub 自己的登录页。先连上 SSH，网页才会走你的代理打开。"
+            }
+            return "这是 GitHub 自己的登录页。在这里用邮箱登录只让网页端登录；原生的我的仓库、新建仓库、提交仍然需要令牌。"
+        }
         if routes.mode == .ssh && routes.socksPort == nil {
             return "网页端会走你的 SSH 代理。先在设置里连上服务器。"
         }
         if routes.mode == .ssh {
-            return "这条网页走你自己的 SSH 代理，不是登录。"
+            return "这条网页走你自己的 SSH 代理。网页登录不会变成原生令牌。"
         }
-        return "这是应用内网页，不代替登录，也不会写入令牌。"
+        return "这是应用内网页。网页登录不会写入原生令牌。"
     }
 
     private func statusCard(title: String, message: String, retry: Bool = false) -> some View {
@@ -102,7 +119,8 @@ struct GitHubWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        let store = WKWebsiteDataStore.nonPersistent()
+        // 持久数据存储：网页端 / 邮箱登录后下次仍保持 GitHub 网页登录状态。不读 cookie 当令牌。
+        let store = WKWebsiteDataStore.default()
         applyProxy(to: store, port: socksPort)
         configuration.websiteDataStore = store
         let web = WKWebView(frame: .zero, configuration: configuration)

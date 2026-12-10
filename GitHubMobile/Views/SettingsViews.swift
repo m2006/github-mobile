@@ -38,11 +38,15 @@ struct RouteSettingsCard: View {
                 .font(.caption2)
                 .foregroundStyle(LanTheme.tertiary)
             Text(routes.status).font(.caption).foregroundStyle(LanTheme.secondary)
-            Button("连接") { Task { await routes.connect() } }
-                .buttonStyle(QuietButtonStyle())
+            Button(routes.isConnecting ? "连接中…" : "连接") {
+                Task { await routes.connect() }
+            }
+            .buttonStyle(QuietButtonStyle())
+            .disabled(routes.isConnecting)
             Button("断开") { routes.disconnect() }
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(LanTheme.danger)
+                .disabled(routes.isConnecting)
         }
     }
 }
@@ -63,6 +67,20 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 account
                 if !app.tokenSaved { tokenCard }
+                NavigationLink { GitHubWebScreen(kind: .emailLogin) } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("邮箱登录").font(.headline).foregroundStyle(LanTheme.text)
+                            Text("打开 GitHub 自己的登录页。网页登录不等于原生令牌；我的仓库、新建、提交仍要粘贴令牌。")
+                                .font(.subheadline)
+                                .foregroundStyle(LanTheme.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(LanTheme.tertiary)
+                    }
+                    .lanCard()
+                }
+                .buttonStyle(.plain)
                 RouteSettingsCard()
                 NavigationLink { GitHubWebScreen() } label: {
                     HStack {
@@ -430,8 +448,7 @@ struct MirrorEditSheet: View {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(LanTheme.tertiary)
             content()
                 .padding(12)
-                .background(LanTheme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .lanGlassField(radius: 14)
         }
     }
 

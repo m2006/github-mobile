@@ -30,14 +30,76 @@ struct LanBackground: ViewModifier {
     func body(content: Content) -> some View {
         ZStack {
             LanTheme.bg.ignoresSafeArea()
+            // 顶部柔和白光
             Circle()
-                .fill(LanTheme.accent.opacity(0.16))
-                .frame(width: 280, height: 280)
+                .fill(Color.white.opacity(0.10))
+                .frame(width: 340, height: 340)
+                .blur(radius: 90)
+                .offset(x: -120, y: -360)
+                .allowsHitTesting(false)
+            // 主青色光
+            Circle()
+                .fill(LanTheme.accent.opacity(0.22))
+                .frame(width: 320, height: 320)
+                .blur(radius: 80)
+                .offset(x: 150, y: -300)
+                .allowsHitTesting(false)
+            // 底部淡青，拉开层次
+            Ellipse()
+                .fill(LanTheme.accent.opacity(0.08))
+                .frame(width: 420, height: 220)
                 .blur(radius: 70)
-                .offset(x: 140, y: -320)
+                .offset(y: 360)
                 .allowsHitTesting(false)
             content
         }
+    }
+}
+
+private struct GlassShape: View {
+    var radius: CGFloat
+    var fillOpacity: Double
+    var highlight: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(.ultraThinMaterial)
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Color.white.opacity(fillOpacity))
+            )
+            .overlay {
+                if highlight {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .stroke(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.42),
+                                    Color.white.opacity(0.10),
+                                    Color.white.opacity(0.04)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.8
+                        )
+                }
+            }
+            .overlay(alignment: .top) {
+                if highlight {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.18), Color.white.opacity(0)],
+                                startPoint: .top,
+                                endPoint: .center
+                            )
+                        )
+                        .frame(height: max(18, radius))
+                        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                        .allowsHitTesting(false)
+                }
+            }
     }
 }
 
@@ -48,18 +110,24 @@ extension View {
         self
             .padding(padding)
             .background {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill(Color.white.opacity(0.04))
-                    )
+                GlassShape(radius: radius, fillOpacity: 0.045, highlight: true)
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .stroke(Color.white.opacity(0.16), lineWidth: 0.6)
-            )
-            .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+            .shadow(color: .black.opacity(0.22), radius: 16, y: 8)
+    }
+
+    /// 输入框、小块列表等半透玻璃底。
+    func lanGlassField(radius: CGFloat = 14) -> some View {
+        self
+            .background {
+                GlassShape(radius: radius, fillOpacity: 0.05, highlight: true)
+            }
+    }
+
+    func lanGlassPanel(radius: CGFloat = 16) -> some View {
+        self
+            .background {
+                GlassShape(radius: radius, fillOpacity: 0.04, highlight: true)
+            }
     }
 }
 
@@ -71,8 +139,14 @@ struct PrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(LanTheme.accentInk)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
-            .background(LanTheme.accent.opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.35))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(LanTheme.accent.opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.35))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Color.white.opacity(0.28), lineWidth: 0.6)
+                    )
+            }
     }
 }
 
@@ -83,8 +157,9 @@ struct QuietButtonStyle: ButtonStyle {
             .foregroundStyle(LanTheme.accent)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 13)
-            .background(LanTheme.card.opacity(configuration.isPressed ? 0.7 : 1))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background {
+                GlassShape(radius: 14, fillOpacity: configuration.isPressed ? 0.08 : 0.05, highlight: true)
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(LanTheme.accent.opacity(0.35), lineWidth: 1)

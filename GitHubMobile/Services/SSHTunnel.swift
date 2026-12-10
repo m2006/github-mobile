@@ -48,7 +48,13 @@ final class RouteGate: @unchecked Sendable {
 @MainActor
 final class RouteCenter: ObservableObject {
     @Published var mode: RouteMode {
-        didSet { persist(); apply() }
+        didSet {
+            if mode != .ssh {
+                suppressAutoConnect = false
+            }
+            persist()
+            apply()
+        }
     }
     @Published var host = ""
     @Published var portText = "22"
@@ -57,11 +63,14 @@ final class RouteCenter: ObservableObject {
     @Published var privateKey = ""
     @Published var status = "未连接"
     @Published private(set) var socksPort: UInt16?
+    @Published private(set) var isConnecting = false
 
     let gate: RouteGate
     private let client: GitHubClient
     private let tunnel = SSHTunnel()
     private let defaults = UserDefaults.standard
+    /// 用户点过「断开」后，这一次前台期间不再自动连；冷启动会重新允许。
+    private var suppressAutoConnect = false
 
     init(gate: RouteGate, client: GitHubClient) {
         self.gate = gate
@@ -75,9 +84,36 @@ final class RouteCenter: ObservableObject {
         apply()
     }
 
-    func connect() async {
+    var canAutoConnect: Bool {
+        guard mode == .ssh else { return false }
+        guard !suppressAutoConnect else { return false }
+        guard socksPort == nil, !isConnecting else { return false }
+        let hostOK = !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let userOK = !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let secretOK = !password.isEmpty || !privateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return hostOK && userOK && secretOK
+    }
+
+    /// 启动或回到前台时调用：有保存的 SSH 时自动连，避免并发重复连接。
+    func autoConnectIfNeeded() async {
+        guard canAutoConnect else { return }
+        status = "正在自动连接…"
+        await connect(automatic: true)
+    }
+
+    func connect(automatic: Bool = false) async {
+        guard !isConnecting else { return }
+        if !automatic {
+            suppressAutoConnect = false
+        }
+        isConnecting = true
+        defer { isConnecting = false }
         let port = Int(portText) ?? 22
-        status = "正在连接 \(host)…"
+        if !automatic {
+            status = "正在连接 \(host)…"
+        } else if status != "正在自动连接…" {
+            status = "正在自动连接…"
+        }
         do {
             let local = try await tunnel.connect(
                 host: host.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -90,16 +126,19 @@ final class RouteCenter: ObservableObject {
             try? KeychainStore.save(password, account: "ssh-password")
             try? KeychainStore.save(privateKey, account: "ssh-key")
             persist()
-            status = "已连上，本地 SOCKS \(local)"
+            status = automatic ? "已自动连上，本地 SOCKS \(local)" : "已连上，本地 SOCKS \(local)"
             apply()
         } catch {
             socksPort = nil
-            status = "连接失败：\(error.localizedDescription)"
+            status = automatic
+                ? "自动连接失败：\(error.localizedDescription)"
+                : "连接失败：\(error.localizedDescription)"
             apply()
         }
     }
 
     func disconnect() {
+        suppressAutoConnect = true
         tunnel.stop()
         socksPort = nil
         status = "已断开"

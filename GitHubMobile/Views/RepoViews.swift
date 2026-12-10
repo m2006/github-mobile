@@ -124,8 +124,7 @@ struct RepoListView: View {
                 }
             }
             .padding(12)
-            .background(LanTheme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .lanGlassField(radius: 14)
         }
     }
 
@@ -221,8 +220,8 @@ struct RepoDetailView: View {
                         .font(.title3)
                         .foregroundStyle(starred ? LanTheme.accent : LanTheme.secondary)
                         .frame(width: 40, height: 40)
-                        .background(LanTheme.bgRaised)
-                        .clipShape(Circle())
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.6))
                 }
                 .buttonStyle(.plain)
             }
@@ -394,8 +393,7 @@ struct CreateRepoSheet: View {
                         TextField("这个仓库是做什么的", text: $about, axis: .vertical)
                             .lineLimit(3...6)
                             .padding(12)
-                            .background(LanTheme.card)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .lanGlassField(radius: 14)
                     }
                     Toggle("私有仓库", isOn: $isPrivate).tint(LanTheme.accent)
                     Toggle("添加 README", isOn: $readme).tint(LanTheme.accent)
@@ -429,8 +427,7 @@ struct CreateRepoSheet: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .padding(12)
-                .background(LanTheme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .lanGlassField(radius: 14)
         }
     }
 
@@ -477,8 +474,7 @@ struct EditDescriptionSheet: View {
                 TextField("简介", text: $text, axis: .vertical)
                     .lineLimit(4...8)
                     .padding(12)
-                    .background(LanTheme.card)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .lanGlassField(radius: 14)
                 if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(LanTheme.danger) }
                 Spacer()
             }
