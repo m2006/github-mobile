@@ -4,48 +4,208 @@ import WebKit
 
 struct GitHubWebScreen: View {
     @EnvironmentObject private var app: AppModel
+    @EnvironmentObject private var routes: RouteCenter
     @State private var page = "https://github.com"
+    @State private var phase: WebPhase = .loading
+    @State private var reloadToken = 0
 
     var body: some View {
         VStack(spacing: 0) {
-            if app.routes.mode == .ssh && app.routes.socksPort == nil {
-                Text("网页端会走你的 SSH 代理。先在设置里连上服务器。")
-                    .font(.footnote)
-                    .foregroundStyle(LanTheme.secondary)
-                    .padding(12)
-            } else {
-                Text(app.routes.mode == .ssh ? "这条网页走你自己的 SSH 代理，不是登录。" : "这是应用内网页，不代替登录，也不会写入令牌。")
-                    .font(.footnote)
-                    .foregroundStyle(LanTheme.tertiary)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+            Text(banner)
+                .font(.footnote)
+                .foregroundStyle(LanTheme.secondary)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            ZStack {
+                GitHubWebView(
+                    url: URL(string: page) ?? URL(string: "https://github.com")!,
+                    socksPort: proxyPort,
+                    proxyExpected: routes.mode == .ssh,
+                    reloadToken: reloadToken,
+                    phase: $phase
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if routes.mode == .ssh && routes.socksPort == nil {
+                    statusCard(
+                        title: "SSH 代理还没有连上",
+                        message: "回到设置，填写你自己的服务器并点连接。连上后这里会重新打开网页。"
+                    )
+                } else if case .failed(let message) = phase {
+                    statusCard(title: "网页没有打开", message: message, retry: true)
+                } else if phase == .loading {
+                    ProgressView()
+                        .tint(LanTheme.accent)
+                        .padding(18)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
             }
-            GitHubWebView(url: URL(string: page) ?? URL(string: "https://github.com")!, socksPort: app.routes.mode == .ssh ? app.routes.socksPort : nil)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .lanScreen()
         .navigationTitle("网页端")
         .navigationBarTitleDisplayMode(.inline)
     }
+
+    private var proxyPort: UInt16? {
+        routes.mode == .ssh ? routes.socksPort : nil
+    }
+
+    private var banner: String {
+        if routes.mode == .ssh && routes.socksPort == nil {
+            return "网页端会走你的 SSH 代理。先在设置里连上服务器。"
+        }
+        if routes.mode == .ssh {
+            return "这条网页走你自己的 SSH 代理，不是登录。"
+        }
+        return "这是应用内网页，不代替登录，也不会写入令牌。"
+    }
+
+    private func statusCard(title: String, message: String, retry: Bool = false) -> some View {
+        VStack(spacing: 10) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(LanTheme.text)
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(LanTheme.secondary)
+                .multilineTextAlignment(.center)
+            if retry {
+                Button("重新打开") {
+                    phase = .loading
+                    reloadToken += 1
+                }
+                .buttonStyle(QuietButtonStyle())
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: 320)
+        .lanCard()
+    }
+}
+
+enum WebPhase: Equatable {
+    case loading
+    case ready
+    case failed(String)
 }
 
 struct GitHubWebView: UIViewRepresentable {
     var url: URL
     var socksPort: UInt16?
+    var proxyExpected: Bool
+    var reloadToken: Int
+    @Binding var phase: WebPhase
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(phase: $phase)
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         let store = WKWebsiteDataStore.nonPersistent()
-        if let socksPort {
-            let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(integerLiteral: socksPort))
-            store.proxyConfigurations = [ProxyConfiguration(socksv5Proxy: endpoint)]
-        }
+        applyProxy(to: store, port: socksPort)
         configuration.websiteDataStore = store
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.isOpaque = false
         web.backgroundColor = .clear
-        web.load(URLRequest(url: url))
+        web.scrollView.backgroundColor = .clear
+        web.navigationDelegate = context.coordinator
+        context.coordinator.appliedPort = socksPort
+        context.coordinator.appliedReload = reloadToken
+        context.coordinator.proxyExpected = proxyExpected
+        if proxyExpected && socksPort == nil {
+            context.coordinator.setPhase(.failed("SSH 代理还没有连上。"))
+        } else {
+            context.coordinator.setPhase(.loading)
+            web.load(URLRequest(url: url))
+        }
         return web
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {}
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.phase = $phase
+        context.coordinator.proxyExpected = proxyExpected
+        let portChanged = context.coordinator.appliedPort != socksPort
+        let reloadRequested = context.coordinator.appliedReload != reloadToken
+        guard portChanged || reloadRequested else { return }
+        context.coordinator.appliedPort = socksPort
+        context.coordinator.appliedReload = reloadToken
+        applyProxy(to: webView.configuration.websiteDataStore, port: socksPort)
+        if proxyExpected && socksPort == nil {
+            webView.stopLoading()
+            context.coordinator.setPhase(.failed("SSH 代理还没有连上。"))
+            return
+        }
+        context.coordinator.setPhase(.loading)
+        webView.load(URLRequest(url: url))
+    }
+
+    private func applyProxy(to store: WKWebsiteDataStore, port: UInt16?) {
+        if let port, let endpointPort = NWEndpoint.Port(rawValue: port) {
+            let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: endpointPort)
+            store.proxyConfigurations = [ProxyConfiguration(socksv5Proxy: endpoint)]
+        } else {
+            store.proxyConfigurations = []
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var phase: Binding<WebPhase>
+        var appliedPort: UInt16?
+        var appliedReload = 0
+        var proxyExpected = false
+
+        init(phase: Binding<WebPhase>) {
+            self.phase = phase
+        }
+
+        func setPhase(_ next: WebPhase) {
+            DispatchQueue.main.async {
+                self.phase.wrappedValue = next
+            }
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            setPhase(.loading)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            setPhase(.ready)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            setPhase(.failed(webFailure(error, proxyExpected: proxyExpected)))
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            setPhase(.failed(webFailure(error, proxyExpected: proxyExpected)))
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            setPhase(.failed("网页进程停了。点重新打开再试一次。"))
+        }
+    }
+}
+
+private func webFailure(_ error: Error, proxyExpected: Bool) -> String {
+    let ns = error as NSError
+    if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled {
+        return "这次打开被取消了。"
+    }
+    if proxyExpected {
+        return "网页没有通过你的 SSH 代理打开。确认设置里的 SSH 仍显示已连上，再点重新打开。"
+    }
+    if let url = error as? URLError {
+        switch url.code {
+        case .timedOut:
+            return "打开超时。可以在设置里改成「我的 SSH」，连上你自己的服务器后再打开。"
+        case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
+            return "连不上 GitHub 网页。可以在设置里改成「我的 SSH」，连上你自己的服务器后再打开。"
+        case .notConnectedToInternet:
+            return "手机当前没有网络。"
+        default:
+            break
+        }
+    }
+    return "网页没有打开。可以在设置里改成「我的 SSH」，连上你自己的服务器后再试。"
 }

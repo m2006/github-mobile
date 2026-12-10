@@ -279,7 +279,15 @@ private enum SOCKS5 {
             host = String(decoding: try await read(connection, length), as: UTF8.self)
         case 4:
             let raw = try await read(connection, 16)
-            host = raw.map { String(format: "%02x", $0) }.joined()
+            var parts: [String] = []
+            var index = raw.startIndex
+            while index < raw.endIndex {
+                let next = raw.index(index, offsetBy: 2)
+                let value = (UInt16(raw[index]) << 8) | UInt16(raw[raw.index(after: index)])
+                parts.append(String(format: "%x", value))
+                index = next
+            }
+            host = parts.joined(separator: ":")
         default:
             throw SSHTunnelError.message("不认识的地址类型。")
         }

@@ -449,9 +449,17 @@ struct CreateRepoSheet: View {
             onCreated()
             dismiss()
         } catch {
-            self.error = lanMessage(error)
+            self.error = createRepoMessage(error)
         }
     }
+}
+
+private func createRepoMessage(_ error: Error) -> String {
+    let text = lanMessage(error)
+    if text.localizedCaseInsensitiveContains("Resource not accessible by personal access token") {
+        return "这个令牌没有新建仓库的权限。GitHub 拒绝了这次创建。私有仓库需要经典令牌，并且勾选 repo。细粒度令牌（github_pat_ 开头）通常不能新建仓库。"
+    }
+    return text
 }
 
 struct EditDescriptionSheet: View {
