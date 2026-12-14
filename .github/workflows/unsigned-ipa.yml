@@ -20,7 +20,8 @@ jobs:
         run: swift test --package-path LanCore
 
   unsigned-ipa:
-    runs-on: macos-15
+    # macos-15 (arm64) 最近经常拿不到 runner；Intel 主机也能产出 arm64 iPhone 二进制。
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -54,12 +55,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # macos-15 is the arm64 pool and has been cancelled for capacity.
-  # This job only starts when that job is cancelled, and still emits an arm64 iPhone binary.
-  unsigned-ipa-intel:
+  # If the Intel host pool is unavailable or cancelled, try the arm64 macOS pool too.
+  # This job still emits the same arm64 iPhone binary.
+  unsigned-ipa-arm64:
     needs: unsigned-ipa
-    if: always() && needs.unsigned-ipa.result == 'cancelled'
-    runs-on: macos-15-intel
+    if: always() && needs.unsigned-ipa.result != 'success'
+    runs-on: macos-15
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
@@ -88,7 +89,7 @@ jobs:
         run: bash scripts/package-unsigned-ipa.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: GitHubMobile-unsigned-ipa-intel-host
+          name: GitHubMobile-unsigned-ipa-arm64-host
           path: build/GitHubMobile-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
