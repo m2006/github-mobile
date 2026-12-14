@@ -11,6 +11,13 @@ struct SettingsView: View {
         List {
             Section {
                 accountRow
+                if !app.tokenSaved && OAuthConfig.isConfigured {
+                    NavigationLink {
+                        OAuthDeviceLoginView()
+                    } label: {
+                        Label("使用 GitHub 账号登录", systemImage: "person.crop.circle.badge.checkmark")
+                    }
+                }
                 if app.tokenSaved {
                     NavigationLink {
                         TokenSignInView(updating: true)
@@ -160,6 +167,121 @@ struct SettingsView: View {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return "\(version)（\(build)）"
+    }
+}
+
+
+struct OAuthDeviceLoginView: View {
+    @EnvironmentObject private var app: AppModel
+    @Environment(\.dismiss) private var dismiss
+    private let flow = GitHubOAuthDeviceFlow()
+    @State private var code: OAuthDeviceCode?
+    @State private var status = ""
+    @State private var busy = false
+    @State private var error = ""
+
+    var body: some View {
+        List {
+            Section {
+                Text("点击开始后，把下面的一次性代码输入 GitHub 授权页，确认后会自动完成登录。")
+                    .font(.footnote)
+                    .foregroundStyle(LanTheme.secondary)
+            } header: {
+                Text("GitHub 账号登录")
+            } footer: {
+                Text("设备码登录使用 GitHub 官方 OAuth，不需要在应用里输入密码，也不会把令牌发给第三方。")
+            }
+
+            if let code {
+                Section("一次性代码") {
+                    HStack {
+                        Text(code.userCode)
+                            .font(.system(.title2, design: .monospaced).weight(.semibold))
+                            .foregroundStyle(LanTheme.text)
+                            .textSelection(.enabled)
+                        Spacer()
+                        Button("复制") {
+                            copyText(code.userCode)
+                            app.flash("已复制登录码")
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(LanTheme.accent)
+                    }
+                    if let link = URL(string: code.verificationUriComplete ?? code.verificationUri) {
+                        Link(destination: link) {
+                            Label("打开 GitHub 验证页", systemImage: "safari")
+                        }
+                    }
+                }
+            }
+
+            if busy && !status.isEmpty {
+                Section {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text(status)
+                            .font(.footnote)
+                            .foregroundStyle(LanTheme.secondary)
+                    }
+                }
+            }
+
+            if !error.isEmpty {
+                Section {
+                    InlineNotice(text: error, tone: .error)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                }
+            }
+
+            Section {
+                Button {
+                    Task { await start() }
+                } label: {
+                    HStack {
+                        Spacer()
+                        if busy {
+                            ProgressView()
+                        } else {
+                            Text(code == nil ? "开始登录" : "重新开始")
+                                .font(.headline)
+                        }
+                        Spacer()
+                    }
+                }
+                .disabled(busy)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .lanListBackground()
+        .navigationTitle("GitHub 登录")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func start() async {
+        guard !busy else { return }
+        busy = true
+        error = ""
+        code = nil
+        status = "正在向 GitHub 请求登录码…"
+        defer {
+            busy = false
+            status = ""
+        }
+        do {
+            let device = try await flow.requestCode()
+            code = device
+            status = "等待你在 GitHub 上确认授权…"
+            let token = try await flow.poll(code: device)
+            try await app.signIn(token)
+            app.flash("GitHub 登录成功")
+            dismiss()
+        } catch is CancellationError {
+            status = ""
+        } catch {
+            self.error = lanMessage(error)
+            status = ""
+        }
     }
 }
 

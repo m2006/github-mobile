@@ -261,8 +261,18 @@ final class GitHubClient: @unchecked Sendable {
         try await sendJSON(repoPath(owner, name, extra: "/pulls"), method: "POST", body: ["title": title, "head": head, "base": base, "body": body])
     }
 
-    func mergePull(owner: String, name: String, number: Int) async throws {
-        let result = try await request(repoPath(owner, name, extra: "/pulls/\(number)/merge"), method: "PUT", json: ["merge_method": "merge"])
+    func mergePull(owner: String, name: String, number: Int, method: String = "merge") async throws {
+        let result = try await request(repoPath(owner, name, extra: "/pulls/\(number)/merge"), method: "PUT", json: ["merge_method": method])
+        try throwIfBad(result)
+    }
+
+    func submitReview(owner: String, name: String, number: Int, event: String, body: String) async throws {
+        guard hasToken else { throw GitHubClientError.notSignedIn }
+        let result = try await request(
+            repoPath(owner, name, extra: "/pulls/\(number)/reviews"),
+            method: "POST",
+            json: ["event": event, "body": body]
+        )
         try throwIfBad(result)
     }
 

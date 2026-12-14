@@ -227,3 +227,64 @@ final class SyntaxHighlightTests: XCTestCase {
         XCTAssertEqual(SyntaxHighlighter.language(forFile: "README"), "plain")
     }
 }
+
+
+final class MarkdownBlockTests: XCTestCase {
+    func testParsesHeadingsParagraphsQuotesAndDivider() {
+        let blocks = MarkdownBlocks.parse("""
+        # 标题
+
+        一段说明
+        换行继续
+
+        > 引用内容
+
+        ---
+        """)
+        XCTAssertEqual(blocks, [
+            .heading(level: 1, text: "标题"),
+            .paragraph("一段说明\n换行继续"),
+            .quote("引用内容"),
+            .divider
+        ])
+    }
+
+    func testParsesListsAndTaskItems() {
+        let blocks = MarkdownBlocks.parse("""
+        - 苹果
+        - 香蕉
+
+        1. 第一
+        2. 第二
+
+        - [x] 已完成
+        - [ ] 未完成
+        """)
+        XCTAssertEqual(blocks, [
+            .bulletList(["苹果", "香蕉"]),
+            .orderedList(["第一", "第二"]),
+            .taskList([
+                MarkdownTaskItem(checked: true, text: "已完成"),
+                MarkdownTaskItem(checked: false, text: "未完成")
+            ])
+        ])
+    }
+
+    func testParsesFencedCodeBlockAndKeepsLanguage() {
+        let blocks = MarkdownBlocks.parse("""
+        示例：
+
+        ```swift
+        let x = 1
+        print(x)
+        ```
+
+        完成
+        """)
+        XCTAssertEqual(blocks, [
+            .paragraph("示例："),
+            .codeBlock(language: "swift", code: "let x = 1\nprint(x)"),
+            .paragraph("完成")
+        ])
+    }
+}

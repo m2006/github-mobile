@@ -164,25 +164,142 @@ struct StatusBlock: View {
 
 struct MarkdownBody: View {
     var text: String
+
     var body: some View {
+        let blocks = MarkdownBlocks.parse(text)
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             Text("没有描述")
                 .font(.subheadline)
                 .foregroundStyle(LanTheme.tertiary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-        } else if let attributed = try? AttributedString(markdown: text) {
-            Text(attributed)
-                .font(.body)
-                .foregroundStyle(LanTheme.text)
-                .tint(LanTheme.accent)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
+        } else if blocks.isEmpty {
             Text(text)
                 .font(.body)
                 .foregroundStyle(LanTheme.text)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(blocks.indices, id: \.self) { index in
+                    blockView(blocks[index])
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: MarkdownBlock) -> some View {
+        switch block {
+        case .heading(let level, let text):
+            Text(inline(text))
+                .font(font(for: level))
+                .foregroundStyle(LanTheme.text)
+                .textSelection(.enabled)
+        case .paragraph(let text):
+            Text(inline(text))
+                .font(.body)
+                .foregroundStyle(LanTheme.text)
+                .tint(LanTheme.accent)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .codeBlock(let language, let code):
+            VStack(alignment: .leading, spacing: 6) {
+                if let language, !language.isEmpty {
+                    Text(language)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(LanTheme.secondary)
+                }
+                Text(code)
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(LanTheme.text)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(12)
+            .background(LanTheme.codeBG, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(LanTheme.stroke, lineWidth: 1)
+            )
+        case .quote(let text):
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(LanTheme.stroke)
+                    .frame(width: 3)
+                Text(inline(text))
+                    .font(.body)
+                    .foregroundStyle(LanTheme.secondary)
+                    .tint(LanTheme.accent)
+                    .textSelection(.enabled)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        case .bulletList(let items):
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(items.indices, id: \.self) { index in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("•")
+                            .foregroundStyle(LanTheme.secondary)
+                        Text(inline(items[index]))
+                            .font(.body)
+                            .foregroundStyle(LanTheme.text)
+                            .tint(LanTheme.accent)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+        case .orderedList(let items):
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(items.indices, id: \.self) { index in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(index + 1).")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(LanTheme.secondary)
+                        Text(inline(items[index]))
+                            .font(.body)
+                            .foregroundStyle(LanTheme.text)
+                            .tint(LanTheme.accent)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+        case .taskList(let tasks):
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(tasks.indices, id: \.self) { index in
+                    let task = tasks[index]
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: task.checked ? "checkmark.square.fill" : "square")
+                            .foregroundStyle(task.checked ? LanTheme.accent : LanTheme.tertiary)
+                        Text(inline(task.text))
+                            .font(.body)
+                            .foregroundStyle(LanTheme.text)
+                            .tint(LanTheme.accent)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+        case .divider:
+            Divider()
+                .overlay(LanTheme.separator)
+        }
+    }
+
+    private func inline(_ text: String) -> AttributedString {
+        if let attributed = try? AttributedString(
+            markdown: text,
+            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) {
+            return attributed
+        }
+        return AttributedString(text)
+    }
+
+    private func font(for level: Int) -> Font {
+        switch level {
+        case 1: return .title2.weight(.bold)
+        case 2: return .title3.weight(.semibold)
+        case 3: return .headline
+        default: return .subheadline.weight(.semibold)
         }
     }
 }

@@ -8,6 +8,7 @@ struct IssueListView: View {
     @State private var state = "open"
     @State private var error = ""
     @State private var loading = false
+    @State private var nextPage: Int?
     @State private var creating = false
 
     private var visible: [GHIssue] {
@@ -60,6 +61,16 @@ struct IssueListView: View {
                         }
                     }
                 }
+                if nextPage != nil {
+                    Section {
+                        Button(loading ? "加载中…" : "加载更多") {
+                            Task { await load(reset: false) }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .disabled(loading)
+                        .listRowBackground(Color.clear)
+                    }
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -74,10 +85,10 @@ struct IssueListView: View {
                 .accessibilityLabel("新建议题")
             }
         }
-        .task(id: state) { await load() }
-        .refreshable { await load() }
+        .task(id: state) { await load(reset: true) }
+        .refreshable { await load(reset: true) }
         .sheet(isPresented: $creating) {
-            NewIssueSheet(repo: repo) { Task { await load() } }
+            NewIssueSheet(repo: repo) { Task { await load(reset: true) } }
         }
     }
 
@@ -114,12 +125,17 @@ struct IssueListView: View {
         .padding(.vertical, 2)
     }
 
-    private func load() async {
+    private func load(reset: Bool) async {
+        if !reset {
+            guard nextPage != nil else { return }
+        }
         loading = true
         defer { loading = false }
+        let page = reset ? 1 : (nextPage ?? 1)
         do {
-            let page = try await app.client.issues(owner: repo.owner.login, name: repo.name, state: state, page: 1)
-            issues = page.items
+            let result = try await app.client.issues(owner: repo.owner.login, name: repo.name, state: state, page: page)
+            issues = reset ? result.items : issues + result.items
+            nextPage = result.nextPage
             error = ""
         } catch {
             self.error = lanMessage(error)
@@ -359,6 +375,7 @@ struct PullListView: View {
     @State private var state = "open"
     @State private var error = ""
     @State private var loading = false
+    @State private var nextPage: Int?
     @State private var creating = false
 
     var body: some View {
@@ -407,6 +424,16 @@ struct PullListView: View {
                         }
                     }
                 }
+                if nextPage != nil {
+                    Section {
+                        Button(loading ? "加载中…" : "加载更多") {
+                            Task { await load(reset: false) }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .disabled(loading)
+                        .listRowBackground(Color.clear)
+                    }
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -421,10 +448,10 @@ struct PullListView: View {
                 .accessibilityLabel("新建合并请求")
             }
         }
-        .task(id: state) { await load() }
-        .refreshable { await load() }
+        .task(id: state) { await load(reset: true) }
+        .refreshable { await load(reset: true) }
         .sheet(isPresented: $creating) {
-            NewPullSheet(repo: repo) { Task { await load() } }
+            NewPullSheet(repo: repo) { Task { await load(reset: true) } }
         }
     }
 
@@ -457,12 +484,17 @@ struct PullListView: View {
         .padding(.vertical, 2)
     }
 
-    private func load() async {
+    private func load(reset: Bool) async {
+        if !reset {
+            guard nextPage != nil else { return }
+        }
         loading = true
         defer { loading = false }
+        let page = reset ? 1 : (nextPage ?? 1)
         do {
-            let page = try await app.client.pulls(owner: repo.owner.login, name: repo.name, state: state, page: 1)
-            pulls = page.items
+            let result = try await app.client.pulls(owner: repo.owner.login, name: repo.name, state: state, page: page)
+            pulls = reset ? result.items : pulls + result.items
+            nextPage = result.nextPage
             error = ""
         } catch {
             self.error = lanMessage(error)
@@ -485,6 +517,7 @@ struct PullDetailView: View {
     @State private var reviewLine = ""
     @State private var error = ""
     @State private var confirmMerge = false
+    @State private var reviewing = false
     @State private var showReviewForm = false
 
     private var shown: GHPull { pull ?? preview }
@@ -607,8 +640,12 @@ struct PullDetailView: View {
                     }
 
                     if shown.state == "open" && !shown.merged {
-                        Button("合并到目标分支") { confirmMerge = true }
-                            .buttonStyle(QuietButtonStyle())
+                        VStack(spacing: 10) {
+                            Button("提交审查") { reviewing = true }
+                                .buttonStyle(QuietButtonStyle())
+                            Button("合并到目标分支") { confirmMerge = true }
+                                .buttonStyle(QuietButtonStyle())
+                        }
                     }
                     if !error.isEmpty {
                         InlineNotice(text: error, tone: .error)
@@ -621,9 +658,19 @@ struct PullDetailView: View {
         .background(LanTheme.bg.ignoresSafeArea())
         .navigationTitle("合并请求")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("合并后会写入目标分支。", isPresented: $confirmMerge, titleVisibility: .visible) {
-            Button("合并", role: .destructive) { Task { await merge() } }
+        .confirmationDialog("选择合并方式", isPresented: $confirmMerge, titleVisibility: .visible) {
+            Button("创建合并提交") { Task { await merge(method: "merge") } }
+            Button("压缩合并") { Task { await merge(method: "squash") } }
+            Button("变基合并") { Task { await merge(method: "rebase") } }
             Button("取消", role: .cancel) {}
+        } message: {
+            Text("合并后会写入目标分支。")
+        }
+        .sheet(isPresented: $reviewing) {
+            ReviewSheet(repo: repo, number: number) {
+                app.flash("审查已提交")
+                Task { await load() }
+            }
         }
         .task { await load() }
     }
@@ -730,14 +777,106 @@ struct PullDetailView: View {
         }
     }
 
-    private func merge() async {
+    private func merge(method: String) async {
         guard app.requireToken() else { return }
         do {
-            try await app.client.mergePull(owner: repo.owner.login, name: repo.name, number: number)
-            app.flash("已合并")
+            try await app.client.mergePull(owner: repo.owner.login, name: repo.name, number: number, method: method)
+            app.flash(method == "merge" ? "已合并" : (method == "squash" ? "已压缩合并" : "已变基合并"))
             await load()
         } catch {
             app.flash(lanMessage(error), good: false)
+        }
+    }
+}
+
+struct ReviewSheet: View {
+    @EnvironmentObject private var app: AppModel
+    @Environment(\.dismiss) private var dismiss
+    var repo: GHRepo
+    var number: Int
+    var onSubmitted: () -> Void
+    @State private var event = "APPROVE"
+    @State private var bodyText = ""
+    @State private var busy = false
+    @State private var error = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Picker("结论", selection: $event) {
+                        Text("批准").tag("APPROVE")
+                        Text("请求修改").tag("REQUEST_CHANGES")
+                        Text("评论").tag("COMMENT")
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("审查结论")
+                } footer: {
+                    Text(event == "APPROVE" ? "批准这个合并请求。" : (event == "REQUEST_CHANGES" ? "请求作者修改后再合并。" : "只留下审查评论，不批准也不阻止。"))
+                }
+
+                Section {
+                    TextField("审查说明", text: $bodyText, axis: .vertical)
+                        .lineLimit(3...8)
+                } header: {
+                    Text("说明")
+                } footer: {
+                    Text("请求修改时建议写明需要调整的地方。")
+                }
+
+                if !error.isEmpty {
+                    Section {
+                        InlineNotice(text: error, tone: .error)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets())
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await submit() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if busy { ProgressView() } else { Text("提交审查").font(.headline) }
+                            Spacer()
+                        }
+                    }
+                    .disabled(busy)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .lanListBackground()
+            .navigationTitle("提交审查")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            }
+        }
+    }
+
+    private func submit() async {
+        guard app.requireToken() else { return }
+        if event == "REQUEST_CHANGES" && bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            error = "请求修改时请写一句说明。"
+            return
+        }
+        busy = true
+        error = ""
+        defer { busy = false }
+        do {
+            try await app.client.submitReview(
+                owner: repo.owner.login,
+                name: repo.name,
+                number: number,
+                event: event,
+                body: bodyText
+            )
+            onSubmitted()
+            dismiss()
+        } catch {
+            self.error = lanMessage(error)
         }
     }
 }
