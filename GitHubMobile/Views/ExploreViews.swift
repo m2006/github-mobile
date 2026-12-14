@@ -80,7 +80,7 @@ struct ExploreView: View {
         .listStyle(.insetGrouped)
         .lanListBackground()
         .navigationTitle("搜索")
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: placeholder)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(placeholder))
         .onSubmit(of: .search) {
             Task { await search(reset: true) }
         }

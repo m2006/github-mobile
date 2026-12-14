@@ -248,7 +248,8 @@ struct ReleaseDetailView: View {
                 if !release.assets.isEmpty {
                     SectionLabel(text: "附件")
                     VStack(spacing: 0) {
-                        ForEach(Array(release.assets.enumerated()), id: \.element.id) { index, asset in
+                        ForEach(release.assets.indices, id: \.self) { index in
+                            let asset = release.assets[index]
                             Button {
                                 Task { await download(asset) }
                             } label: {

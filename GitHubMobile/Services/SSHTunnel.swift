@@ -61,7 +61,8 @@ final class SSHHostKeyStore: @unchecked Sendable {
     private var mismatched: Set<String> = []
 
     private init() {
-        fingerprints = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+        let raw = UserDefaults.standard.dictionary(forKey: storageKey) ?? [:]
+        fingerprints = raw.compactMapValues { $0 as? String }
     }
 
     private func key(host: String, port: Int) -> String {

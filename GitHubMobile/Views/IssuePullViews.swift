@@ -175,7 +175,8 @@ struct IssueDetailView: View {
                     if !comments.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
                             SectionLabel(text: "评论 \(comments.count)")
-                            ForEach(Array(comments.enumerated()), id: \.element.id) { index, comment in
+                            ForEach(comments.indices, id: \.self) { index in
+                                let comment = comments[index]
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack(spacing: 8) {
                                         AvatarView(url: comment.user?.avatarUrl, name: comment.user?.login ?? "某", size: 22)
@@ -496,7 +497,8 @@ struct PullDetailView: View {
                     if !files.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             SectionLabel(text: "文件 \(files.count)")
-                            ForEach(Array(files.enumerated()), id: \.element.id) { index, file in
+                            ForEach(files.indices, id: \.self) { index in
+                                let file = files[index]
                                 VStack(alignment: .leading, spacing: 5) {
                                     HStack {
                                         Text(file.filename)
@@ -527,7 +529,8 @@ struct PullDetailView: View {
                     if !reviews.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             SectionLabel(text: "行内评论 \(reviews.count)")
-                            ForEach(Array(reviews.enumerated()), id: \.element.id) { index, review in
+                            ForEach(reviews.indices, id: \.self) { index in
+                                let review = reviews[index]
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("\(review.path)\(review.line.map { ":\($0)" } ?? "")")
                                         .font(.caption.monospaced())
@@ -580,7 +583,8 @@ struct PullDetailView: View {
                     if !comments.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
                             SectionLabel(text: "评论 \(comments.count)")
-                            ForEach(Array(comments.enumerated()), id: \.element.id) { index, comment in
+                            ForEach(comments.indices, id: \.self) { index in
+                                let comment = comments[index]
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack(spacing: 8) {
                                         AvatarView(url: comment.user?.avatarUrl, name: comment.user?.login ?? "某", size: 22)

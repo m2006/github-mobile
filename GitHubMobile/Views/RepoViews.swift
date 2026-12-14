@@ -111,7 +111,7 @@ struct RepoListView: View {
         .listStyle(.insetGrouped)
         .lanListBackground()
         .navigationTitle(source == .mine ? "我的仓库" : "星标")
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: source == .mine ? "过滤我的仓库" : "过滤星标")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Text(source == .mine ? "过滤我的仓库" : "过滤星标"))
         .toolbar {
             if source == .mine {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -744,7 +744,8 @@ struct CommitDetailView: View {
                     .foregroundStyle(LanTheme.tertiary)
                 if !shown.files.isEmpty {
                     VStack(spacing: 0) {
-                        ForEach(Array(shown.files.enumerated()), id: \.element.id) { index, file in
+                        ForEach(shown.files.indices, id: \.self) { index in
+                            let file = shown.files[index]
                             HStack {
                                 Text(file.filename)
                                     .font(.subheadline.monospaced())
