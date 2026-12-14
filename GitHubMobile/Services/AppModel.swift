@@ -3,6 +3,30 @@ import SwiftUI
 import UIKit
 import LanCore
 
+enum AppearanceMode: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     let mirrors: MirrorSettings
@@ -14,6 +38,11 @@ final class AppModel: ObservableObject {
     @Published var banner: String?
     @Published var bannerGood = true
     @Published var drafts: [FileDraft] = []
+    @Published var appearance: AppearanceMode {
+        didSet {
+            UserDefaults.standard.set(appearance.rawValue, forKey: "lan.appearance")
+        }
+    }
     private var bannerTask: Task<Void, Never>?
 
     init() {
@@ -25,9 +54,14 @@ final class AppModel: ObservableObject {
         self.tokenBox = box
         self.client = client
         self.routes = RouteCenter(gate: gate, client: client)
+        self.appearance = AppearanceMode(rawValue: UserDefaults.standard.string(forKey: "lan.appearance") ?? "") ?? .system
         if let saved = KeychainStore.load() {
             box.token = saved
             tokenSaved = true
+        }
+        if let data = UserDefaults.standard.data(forKey: Self.draftsKey),
+           let saved = try? JSONDecoder().decode([FileDraft].self, from: data) {
+            drafts = saved
         }
     }
 
@@ -75,10 +109,20 @@ final class AppModel: ObservableObject {
         } else {
             drafts.append(draft)
         }
+        saveDrafts()
     }
 
     func unstage(_ id: String) {
         drafts.removeAll { $0.id == id }
+        saveDrafts()
+    }
+
+    private static let draftsKey = "lan.drafts.v1"
+
+    private func saveDrafts() {
+        if let data = try? JSONEncoder().encode(drafts) {
+            UserDefaults.standard.set(data, forKey: Self.draftsKey)
+        }
     }
 
     func refreshUser() async {
@@ -100,7 +144,7 @@ final class AppModel: ObservableObject {
     }
 }
 
-struct FileDraft: Identifiable, Equatable {
+struct FileDraft: Identifiable, Equatable, Codable {
     var owner: String
     var repo: String
     var branch: String

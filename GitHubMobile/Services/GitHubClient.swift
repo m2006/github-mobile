@@ -35,6 +35,7 @@ enum GitHubClientError: LocalizedError {
     case validation(String?)
     case http(Int, String?)
     case exhausted(String)
+    case rateLimited(String?)
     case tooLarge
 
     var errorDescription: String? { chinese }
@@ -61,6 +62,8 @@ enum GitHubClientError: LocalizedError {
             return join("HTTP \(code)", detail)
         case .exhausted(let detail):
             return detail.isEmpty ? "所有线路都失败了" : detail
+        case .rateLimited(let detail):
+            return join("GitHub 请求太频繁，请稍后再试。", detail)
         case .tooLarge:
             return "文件超过约 700KB，Contents API 一次提交不了这么大。"
         }
@@ -72,21 +75,27 @@ enum GitHubClientError: LocalizedError {
     }
 }
 
-final class GitHubClient {
+final class GitHubClient: @unchecked Sendable {
     private let mirrors: MirrorSettings
     private let tokenBox: TokenBox
     let routeGate: RouteGate
-    private var session: URLSession
+    private let sessionLock = NSLock()
+    private var currentSession: URLSession
+    private var session: URLSession {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        return currentSession
+    }
     private let redirector = RedirectGuard()
-    private let decoder = GitHubDecoder.make()
-    private let encoder = JSONEncoder()
+    private var decoder: JSONDecoder { GitHubDecoder.make() }
+    private var encoder: JSONEncoder { JSONEncoder() }
     private let log = Logger(subsystem: "app.lan.githubmobile", category: "api")
 
     init(mirrors: MirrorSettings, tokenBox: TokenBox, routeGate: RouteGate) {
         self.mirrors = mirrors
         self.tokenBox = tokenBox
         self.routeGate = routeGate
-        session = URLSession(configuration: .ephemeral)
+        self.currentSession = URLSession(configuration: .ephemeral)
         rebuildSession()
     }
 
@@ -98,11 +107,16 @@ final class GitHubClient {
         config.waitsForConnectivity = false
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         let (mode, port) = routeGate.snapshot()
-        if mode == .ssh, let port {
-            let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
+        if mode == .ssh, let port, let endpointPort = NWEndpoint.Port(rawValue: port) {
+            let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: endpointPort)
             config.proxyConfigurations = [ProxyConfiguration(socksv5Proxy: endpoint)]
         }
-        session = URLSession(configuration: config, delegate: nil, delegateQueue: nil)
+        let fresh = URLSession(configuration: config, delegate: nil, delegateQueue: nil)
+        sessionLock.lock()
+        let old = currentSession
+        currentSession = fresh
+        sessionLock.unlock()
+        old.finishTasksAndInvalidate()
     }
 
     func currentUser() async throws -> GHUser { try await get("/user") }
@@ -341,6 +355,18 @@ final class GitHubClient {
             URLQueryItem(name: "all", value: "true"),
             URLQueryItem(name: "per_page", value: "50")
         ])
+    }
+
+    func markNotificationRead(id: String) async throws {
+        guard hasToken else { throw GitHubClientError.notSignedIn }
+        let result = try await request("/notifications/threads/\(id)", method: "PATCH")
+        try throwIfBad(result)
+    }
+
+    func markAllNotificationsRead() async throws {
+        guard hasToken else { throw GitHubClientError.notSignedIn }
+        let result = try await request("/notifications", method: "PUT")
+        try throwIfBad(result)
     }
 
     func projects(owner: String, name: String) async throws -> [GHProject] {
@@ -757,6 +783,20 @@ final class GitHubClient {
     private func throwIfBad(_ result: Performed) throws {
         if (200..<300).contains(result.status) { return }
         let message = safeServer((try? decoder.decode(GHErrorEnvelope.self, from: result.data))?.best)
+        let lower = message?.lowercased() ?? ""
+        let looksRateLimited = result.status == 429
+            || (result.status == 403 && (lower.contains("rate limit") || lower.contains("abuse detection")))
+        if looksRateLimited {
+            var parts: [String] = []
+            if let message, !message.isEmpty { parts.append(message) }
+            if let retry = result.response.value(forHTTPHeaderField: "Retry-After") {
+                parts.append("请在约 \(retry) 秒后重试。")
+            } else if let reset = result.response.value(forHTTPHeaderField: "X-RateLimit-Reset").flatMap(Double.init) {
+                let seconds = max(0, Int(Date(timeIntervalSince1970: reset).timeIntervalSinceNow.rounded(.up)))
+                parts.append("请在约 \(seconds) 秒后重试。")
+            }
+            throw GitHubClientError.rateLimited(parts.joined(separator: " "))
+        }
         switch result.status {
         case 401: throw GitHubClientError.unauthorized(message)
         case 403: throw GitHubClientError.forbidden(message)

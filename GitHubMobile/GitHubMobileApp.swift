@@ -6,37 +6,9 @@ struct GitHubMobileApp: App {
     @StateObject private var app = AppModel()
 
     init() {
-        let accent = UIColor(red: 0.275, green: 0.878, blue: 0.769, alpha: 1)
-        if #available(iOS 26.0, *) {
-            // 让系统底栏 / 导航栏用液态玻璃；只保留青色强调，不强制旧毛玻璃外观。
-            UINavigationBar.appearance().tintColor = accent
-            UITabBar.appearance().tintColor = accent
-        } else {
-            let background = UIColor(red: 0.035, green: 0.043, blue: 0.067, alpha: 1)
-            let title = UIColor(red: 0.945, green: 0.957, blue: 0.980, alpha: 1)
-            let navigation = UINavigationBarAppearance()
-            navigation.configureWithTransparentBackground()
-            navigation.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-            navigation.backgroundColor = background.withAlphaComponent(0.35)
-            navigation.titleTextAttributes = [.foregroundColor: title]
-            navigation.largeTitleTextAttributes = [.foregroundColor: title]
-            UINavigationBar.appearance().standardAppearance = navigation
-            UINavigationBar.appearance().scrollEdgeAppearance = navigation
-            UINavigationBar.appearance().compactAppearance = navigation
-            UINavigationBar.appearance().tintColor = accent
-
-            let tab = UITabBarAppearance()
-            tab.configureWithTransparentBackground()
-            tab.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-            tab.backgroundColor = UIColor(red: 0.055, green: 0.067, blue: 0.098, alpha: 0.28)
-            tab.stackedLayoutAppearance.normal.iconColor = UIColor(white: 0.62, alpha: 1)
-            tab.stackedLayoutAppearance.normal.titleTextAttributes = [.foregroundColor: UIColor(white: 0.62, alpha: 1)]
-            tab.stackedLayoutAppearance.selected.iconColor = accent
-            tab.stackedLayoutAppearance.selected.titleTextAttributes = [.foregroundColor: accent]
-            UITabBar.appearance().standardAppearance = tab
-            UITabBar.appearance().scrollEdgeAppearance = tab
-            UITabBar.appearance().tintColor = accent
-        }
+        let accent = UIColor(LanTheme.accent)
+        UINavigationBar.appearance().tintColor = accent
+        UITabBar.appearance().tintColor = accent
     }
 
     var body: some Scene {
@@ -45,7 +17,7 @@ struct GitHubMobileApp: App {
                 .environmentObject(app)
                 .environmentObject(app.mirrors)
                 .environmentObject(app.routes)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(app.appearance.colorScheme)
                 .tint(LanTheme.accent)
         }
     }
@@ -59,15 +31,26 @@ struct RootView: View {
         ZStack(alignment: .top) {
             MainShell()
             if let banner = app.banner {
-                Text(banner)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(LanTheme.accentInk)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(app.bannerGood ? LanTheme.accent : LanTheme.danger, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .padding(.horizontal, 24)
-                    .padding(.top, 6)
+                HStack(spacing: 8) {
+                    Image(systemName: app.bannerGood ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(app.bannerGood ? LanTheme.success : LanTheme.danger)
+                    Text(banner)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(LanTheme.text)
+                        .multilineTextAlignment(.leading)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(LanTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(LanTheme.stroke, lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .accessibilityAddTraits(.isStaticText)
             }
         }
         .animation(.easeOut(duration: 0.2), value: app.banner)
@@ -88,7 +71,7 @@ struct MainShell: View {
             NavigationStack {
                 RepoListView()
             }
-            .tabItem { Label("我的仓库", systemImage: "square.stack.3d.up") }
+            .tabItem { Label("仓库", systemImage: "folder") }
 
             NavigationStack {
                 ExploreView()
@@ -103,7 +86,7 @@ struct MainShell: View {
             NavigationStack {
                 SettingsView()
             }
-            .tabItem { Label("设置", systemImage: "slider.horizontal.3") }
+            .tabItem { Label("设置", systemImage: "gearshape") }
         }
     }
 }

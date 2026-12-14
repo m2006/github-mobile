@@ -19,8 +19,8 @@ enum RouteMode: String, Codable, CaseIterable, Identifiable {
     }
     var detail: String {
         switch self {
-        case .official: return "只连 GitHub 自己的服务器。令牌不会经过镜像。"
-        case .mirrors: return "公开内容按镜像顺序切换。令牌默认只发给官方。"
+        case .official: return "只连 GitHub 自己的服务器，令牌不经过镜像。"
+        case .mirrors: return "公开内容按镜像顺序切换，令牌默认只发给官方。"
         case .ssh: return "请求先到你自己的服务器，再由它连接 GitHub。这不是系统 VPN。"
         }
     }
@@ -42,6 +42,99 @@ final class RouteGate: @unchecked Sendable {
         self.mode = mode
         self.port = port
         lock.unlock()
+    }
+}
+
+/// 保存 SSH 主机密钥指纹（首次信任 TOFU，之后必须一致）。
+final class SSHHostKeyStore: @unchecked Sendable {
+    static let shared = SSHHostKeyStore()
+
+    enum VerifyResult {
+        case matched
+        case firstSeen
+        case mismatch(String)
+    }
+
+    private let lock = NSLock()
+    private let storageKey = "lan.ssh.hostKeys.v1"
+    private var fingerprints: [String: String]
+    private var mismatched: Set<String> = []
+
+    private init() {
+        fingerprints = UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+    }
+
+    private func key(host: String, port: Int) -> String {
+        "\(host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()):\(port)"
+    }
+
+    func fingerprint(host: String, port: Int) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return fingerprints[key(host: host, port: port)]
+    }
+
+    func verify(host: String, port: Int, fingerprint: String) -> VerifyResult {
+        let id = key(host: host, port: port)
+        lock.lock()
+        defer { lock.unlock() }
+        if let known = fingerprints[id] {
+            if known == fingerprint {
+                mismatched.remove(id)
+                return .matched
+            }
+            mismatched.insert(id)
+            return .mismatch(known)
+        }
+        fingerprints[id] = fingerprint
+        mismatched.remove(id)
+        UserDefaults.standard.set(fingerprints, forKey: storageKey)
+        return .firstSeen
+    }
+
+    func consumeMismatch(host: String, port: Int) -> Bool {
+        let id = key(host: host, port: port)
+        lock.lock()
+        defer { lock.unlock() }
+        return mismatched.remove(id) != nil
+    }
+
+    func forget(host: String, port: Int) {
+        let id = key(host: host, port: port)
+        lock.lock()
+        defer { lock.unlock() }
+        fingerprints.removeValue(forKey: id)
+        mismatched.remove(id)
+        UserDefaults.standard.set(fingerprints, forKey: storageKey)
+    }
+
+    static func fingerprint(of key: NIOSSHPublicKey) -> String {
+        var buffer = ByteBufferAllocator().buffer(capacity: 0)
+        key.write(to: &buffer)
+        let data = Data(buffer.readableBytesView)
+        let digest = SHA256.hash(data: data)
+        let encoded = Data(digest).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        return "SHA256:\(encoded)"
+    }
+}
+
+final class SSHHostKeyPinValidator: NIOSSHClientServerAuthenticationDelegate, @unchecked Sendable {
+    let host: String
+    let port: Int
+
+    init(host: String, port: Int) {
+        self.host = host
+        self.port = port
+    }
+
+    func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
+        let fingerprint = SSHHostKeyStore.fingerprint(of: hostKey)
+        switch SSHHostKeyStore.shared.verify(host: host, port: port, fingerprint: fingerprint) {
+        case .matched, .firstSeen:
+            validationCompletePromise.succeed(())
+        case .mismatch:
+            validationCompletePromise.fail(InvalidHostKey())
+        }
     }
 }
 
@@ -84,11 +177,28 @@ final class RouteCenter: ObservableObject {
         apply()
     }
 
+    private var normalizedHost: String {
+        host.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var normalizedPort: Int {
+        Int(portText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 22
+    }
+
+    var hostFingerprint: String? {
+        SSHHostKeyStore.shared.fingerprint(host: normalizedHost, port: normalizedPort)
+    }
+
+    func forgetHostKey() {
+        SSHHostKeyStore.shared.forget(host: normalizedHost, port: normalizedPort)
+        status = "已清除保存的主机指纹，请重新连接"
+    }
+
     var canAutoConnect: Bool {
         guard mode == .ssh else { return false }
         guard !suppressAutoConnect else { return false }
         guard socksPort == nil, !isConnecting else { return false }
-        let hostOK = !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hostOK = !normalizedHost.isEmpty
         let userOK = !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let secretOK = !password.isEmpty || !privateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return hostOK && userOK && secretOK
@@ -108,7 +218,8 @@ final class RouteCenter: ObservableObject {
         }
         isConnecting = true
         defer { isConnecting = false }
-        let port = Int(portText) ?? 22
+        let port = normalizedPort
+        let host = normalizedHost
         if !automatic {
             status = "正在连接 \(host)…"
         } else if status != "正在自动连接…" {
@@ -116,7 +227,7 @@ final class RouteCenter: ObservableObject {
         }
         do {
             let local = try await tunnel.connect(
-                host: host.trimmingCharacters(in: .whitespacesAndNewlines),
+                host: host,
                 port: port,
                 username: username.trimmingCharacters(in: .whitespacesAndNewlines),
                 password: password,
@@ -130,9 +241,13 @@ final class RouteCenter: ObservableObject {
             apply()
         } catch {
             socksPort = nil
-            status = automatic
-                ? "自动连接失败：\(error.localizedDescription)"
-                : "连接失败：\(error.localizedDescription)"
+            if SSHHostKeyStore.shared.consumeMismatch(host: host, port: port) {
+                status = "主机指纹与上次不一致，已拒绝连接。如果你确认服务器更换了密钥，可先清除保存的指纹再重试。"
+            } else {
+                status = automatic
+                    ? "自动连接失败：\(error.localizedDescription)"
+                    : "连接失败：\(error.localizedDescription)"
+            }
             apply()
         }
     }
@@ -174,10 +289,16 @@ final class SSHTunnel: @unchecked Sendable {
             host: host,
             port: port,
             authenticationMethod: { auth },
-            hostKeyValidator: .acceptAnything()
+            hostKeyValidator: SSHHostKeyValidator.custom(SSHHostKeyPinValidator(host: host, port: port))
         )
         let ssh = try await SSHClient.connect(to: settings)
-        let local = try startListener(ssh: ssh)
+        let local: UInt16
+        do {
+            local = try await startListener(ssh: ssh)
+        } catch {
+            try? await ssh.close()
+            throw error
+        }
         lock.lock()
         client = ssh
         lock.unlock()
@@ -197,36 +318,45 @@ final class SSHTunnel: @unchecked Sendable {
         Task { try? await ssh?.close() }
     }
 
-    private func startListener(ssh: SSHClient) throws -> UInt16 {
+    private func startListener(ssh: SSHClient) async throws -> UInt16 {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
         parameters.allowLocalEndpointReuse = true
         let listener = try NWListener(using: parameters)
+        let queue = DispatchQueue(label: "app.lan.githubmobile.socks", qos: .userInitiated)
         listener.newConnectionHandler = { [weak self] connection in
-            connection.start(queue: .global(qos: .userInitiated))
+            connection.start(queue: queue)
             self?.accept(connection, ssh: ssh)
         }
-        let ready = DispatchSemaphore(value: 0)
-        var failed: Error?
-        listener.stateUpdateHandler = { state in
-            switch state {
-            case .ready:
-                ready.signal()
-            case .failed(let error):
-                failed = error
-                ready.signal()
-            default:
-                break
+        let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
+            var resumed = false
+            listener.stateUpdateHandler = { state in
+                guard !resumed else { return }
+                switch state {
+                case .ready:
+                    guard let raw = listener.port?.rawValue else {
+                        resumed = true
+                        continuation.resume(throwing: SSHTunnelError.message("本地端口没有打开。"))
+                        return
+                    }
+                    resumed = true
+                    continuation.resume(returning: raw)
+                case .failed(let error):
+                    resumed = true
+                    continuation.resume(throwing: error)
+                case .cancelled:
+                    resumed = true
+                    continuation.resume(throwing: SSHTunnelError.message("本地代理已取消。"))
+                default:
+                    break
+                }
             }
+            listener.start(queue: queue)
         }
-        listener.start(queue: .global(qos: .userInitiated))
-        ready.wait()
-        if let failed { throw failed }
-        guard let raw = listener.port?.rawValue else { throw SSHTunnelError.message("本地端口没有打开。") }
         lock.lock()
         self.listener = listener
         lock.unlock()
-        return raw
+        return port
     }
 
     private func accept(_ connection: NWConnection, ssh: SSHClient) {

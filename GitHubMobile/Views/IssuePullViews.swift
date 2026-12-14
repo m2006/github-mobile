@@ -7,33 +7,63 @@ struct IssueListView: View {
     @State private var issues: [GHIssue] = []
     @State private var state = "open"
     @State private var error = ""
+    @State private var loading = false
     @State private var creating = false
 
+    private var visible: [GHIssue] {
+        issues.filter { !$0.isPullRequest }
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 10) {
+        List {
+            Section {
                 Picker("状态", selection: $state) {
                     Text("打开").tag("open")
                     Text("已关闭").tag("closed")
                 }
                 .pickerStyle(.segmented)
-                if !error.isEmpty { Text(error).foregroundStyle(LanTheme.danger).font(.footnote) }
-                let visible = issues.filter { !$0.isPullRequest }
-                if visible.isEmpty && error.isEmpty {
-                    Text(state == "open" ? "没有打开的议题" : "没有已关闭的议题")
-                        .foregroundStyle(LanTheme.secondary)
-                        .padding(.top, 20)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                .listRowSeparator(.hidden)
+            }
+
+            if !error.isEmpty {
+                Section {
+                    InlineNotice(text: error, tone: .error)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
                 }
-                ForEach(visible) { issue in
-                    NavigationLink { IssueDetailView(repo: repo, number: issue.number, preview: issue) } label: {
-                        issueRow(issue)
+            } else if loading && visible.isEmpty {
+                Section {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else if visible.isEmpty {
+                Section {
+                    StatusBlock(
+                        title: state == "open" ? "没有打开的议题" : "没有已关闭的议题",
+                        message: state == "open" ? "点右上角可以新建一个议题。" : "关闭后的议题会出现在这里。"
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            } else {
+                Section {
+                    ForEach(visible) { issue in
+                        NavigationLink {
+                            IssueDetailView(repo: repo, number: issue.number, preview: issue)
+                        } label: {
+                            issueRow(issue)
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
             }
-            .padding(16)
         }
-        .lanScreen()
+        .listStyle(.insetGrouped)
+        .lanListBackground()
         .navigationTitle("议题")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -41,40 +71,52 @@ struct IssueListView: View {
                 Button {
                     if app.requireToken() { creating = true }
                 } label: { Image(systemName: "plus") }
+                .accessibilityLabel("新建议题")
             }
         }
         .task(id: state) { await load() }
         .refreshable { await load() }
-        .sheet(isPresented: $creating) { NewIssueSheet(repo: repo) { Task { await load() } } }
+        .sheet(isPresented: $creating) {
+            NewIssueSheet(repo: repo) { Task { await load() } }
+        }
     }
 
     private func issueRow(_ issue: GHIssue) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Pill(text: issue.state == "open" ? "打开" : "关闭", color: issue.state == "open" ? LanTheme.accent : LanTheme.secondary)
-                Text("#\(issue.number)").font(.caption.monospaced()).foregroundStyle(LanTheme.tertiary)
-                Spacer()
-                Label("\(issue.comments)", systemImage: "bubble.right").font(.caption).foregroundStyle(LanTheme.tertiary)
-            }
-            Text(issue.title).font(.body.weight(.semibold)).foregroundStyle(LanTheme.text).lineLimit(3)
-            if !issue.labels.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(issue.labels.prefix(3)) { label in
-                        Text(label.name)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(LanTheme.accent)
-                            .foregroundStyle(LanTheme.accentInk)
-                            .clipShape(Capsule())
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: issue.state == "open" ? "circle.circle" : "checkmark.circle")
+                .font(.subheadline)
+                .foregroundStyle(issue.state == "open" ? LanTheme.accent : LanTheme.tertiary)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(issue.title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(LanTheme.text)
+                    .lineLimit(3)
+                HStack(spacing: 8) {
+                    Text("#\(issue.number)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(LanTheme.tertiary)
+                    if !issue.labels.isEmpty {
+                        Text(issue.labels.prefix(2).map(\.name).joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(LanTheme.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if issue.comments > 0 {
+                        Label("\(issue.comments)", systemImage: "bubble.right")
+                            .font(.caption)
+                            .foregroundStyle(LanTheme.tertiary)
                     }
                 }
             }
         }
-        .lanCard()
+        .padding(.vertical, 2)
     }
 
     private func load() async {
+        loading = true
+        defer { loading = false }
         do {
             let page = try await app.client.issues(owner: repo.owner.login, name: repo.name, state: state, page: 1)
             issues = page.items
@@ -95,48 +137,90 @@ struct IssueDetailView: View {
     @State private var draft = ""
     @State private var error = ""
     @State private var busy = false
+    @State private var closing = false
 
     private var shown: GHIssue { issue ?? preview }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Pill(text: shown.state == "open" ? "打开" : "已关闭", color: shown.state == "open" ? LanTheme.accent : LanTheme.secondary)
-                        Text("#\(shown.number)").font(.caption.monospaced()).foregroundStyle(LanTheme.tertiary)
-                        Spacer()
-                        Text(shown.user?.login ?? "").font(.caption).foregroundStyle(LanTheme.secondary)
-                    }
-                    Text(shown.title).font(.title3.weight(.bold))
-                    MarkdownBody(text: shown.body ?? "")
-                    ForEach(comments) { comment in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(comment.user?.login ?? "某人").font(.subheadline.weight(.semibold))
-                                Spacer()
-                                Text(lanRelative(comment.createdAt)).font(.caption).foregroundStyle(LanTheme.tertiary)
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Image(systemName: shown.state == "open" ? "circle.circle" : "checkmark.circle")
+                                .foregroundStyle(shown.state == "open" ? LanTheme.accent : LanTheme.tertiary)
+                            Text("#\(shown.number)")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(LanTheme.tertiary)
+                            Spacer()
+                            if let login = shown.user?.login {
+                                Text(login)
+                                    .font(.caption)
+                                    .foregroundStyle(LanTheme.secondary)
                             }
-                            MarkdownBody(text: comment.body)
                         }
-                        .lanCard()
+                        Text(shown.title)
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(LanTheme.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !shown.labels.isEmpty {
+                            Text(shown.labels.map(\.name).joined(separator: " · "))
+                                .font(.caption)
+                                .foregroundStyle(LanTheme.secondary)
+                        }
+                        MarkdownBody(text: shown.body ?? "")
                     }
-                    if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(LanTheme.danger) }
+                    .lanCard(padding: 16)
+
+                    if !comments.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            SectionLabel(text: "评论 \(comments.count)")
+                            ForEach(Array(comments.enumerated()), id: \.element.id) { index, comment in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 8) {
+                                        AvatarView(url: comment.user?.avatarUrl, name: comment.user?.login ?? "某", size: 22)
+                                        Text(comment.user?.login ?? "某人")
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(LanTheme.text)
+                                        Spacer()
+                                        Text(lanRelative(comment.createdAt))
+                                            .font(.caption)
+                                            .foregroundStyle(LanTheme.tertiary)
+                                    }
+                                    MarkdownBody(text: comment.body)
+                                }
+                                .padding(.vertical, 4)
+                                if index < comments.count - 1 {
+                                    Divider().overlay(LanTheme.separator)
+                                }
+                            }
+                        }
+                        .lanCard(padding: 14)
+                    }
+
+                    if !error.isEmpty {
+                        InlineNotice(text: error, tone: .error)
+                    }
                 }
                 .padding(16)
             }
             composer
         }
-        .lanScreen()
+        .background(LanTheme.bg.ignoresSafeArea())
         .navigationTitle("议题")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(shown.state == "open" ? "关闭" : "重新打开") {
                     guard app.requireToken() else { return }
-                    Task { await toggle() }
+                    closing = true
                 }
+                .disabled(closing)
             }
+        }
+        .confirmationDialog(shown.state == "open" ? "关闭这个议题？" : "重新打开这个议题？", isPresented: $closing, titleVisibility: .visible) {
+            Button(shown.state == "open" ? "关闭" : "重新打开") { Task { await toggle() } }
+            Button("取消", role: .cancel) {}
         }
         .task { await load() }
     }
@@ -145,14 +229,21 @@ struct IssueDetailView: View {
         HStack(alignment: .bottom, spacing: 8) {
             TextField("写评论", text: $draft, axis: .vertical)
                 .lineLimit(1...4)
-                .padding(10)
-                .lanGlassField(radius: 12)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .lanGlassField()
             Button(busy ? "…" : "发送") { Task { await send() } }
-                .font(.subheadline.weight(.bold))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(LanTheme.accent)
+                .padding(.vertical, 10)
                 .disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .padding(12)
-        .lanGlassPanel(radius: 16)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(LanTheme.surface)
+        .overlay(alignment: .top) {
+            Divider().overlay(LanTheme.separator)
+        }
     }
 
     private func load() async {
@@ -204,34 +295,46 @@ struct NewIssueSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+            List {
+                Section("议题") {
                     TextField("标题", text: $title)
-                        .padding(12)
-                        .lanGlassField(radius: 14)
-                    TextField("说明", text: $bodyText, axis: .vertical)
-                        .lineLimit(5...10)
-                        .padding(12)
-                        .lanGlassField(radius: 14)
-                    if !error.isEmpty { Text(error).foregroundStyle(LanTheme.danger).font(.footnote) }
-                    Button { Task { await create() } } label: {
-                        if busy { ProgressView().tint(LanTheme.accentInk) } else { Text("发布议题") }
+                    TextField("说明（支持 Markdown）", text: $bodyText, axis: .vertical)
+                        .lineLimit(5...12)
+                }
+                if !error.isEmpty {
+                    Section {
+                        InlineNotice(text: error, tone: .error)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets())
                     }
-                    .buttonStyle(PrimaryButtonStyle(enabled: !title.trimmingCharacters(in: .whitespaces).isEmpty && !busy))
+                }
+                Section {
+                    Button {
+                        Task { await create() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if busy { ProgressView() } else { Text("发布议题").font(.headline) }
+                            Spacer()
+                        }
+                    }
                     .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || busy)
                 }
-                .padding(20)
             }
-            .lanScreen()
+            .listStyle(.insetGrouped)
+            .lanListBackground()
             .navigationTitle("新建议题")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            }
         }
     }
 
     private func create() async {
         guard app.requireToken() else { return }
         busy = true
+        error = ""
         defer { busy = false }
         do {
             _ = try await app.client.createIssue(
@@ -254,40 +357,59 @@ struct PullListView: View {
     @State private var pulls: [GHPull] = []
     @State private var state = "open"
     @State private var error = ""
+    @State private var loading = false
     @State private var creating = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 10) {
+        List {
+            Section {
                 Picker("状态", selection: $state) {
                     Text("打开").tag("open")
                     Text("已关闭").tag("closed")
                 }
                 .pickerStyle(.segmented)
-                if !error.isEmpty { Text(error).foregroundStyle(LanTheme.danger).font(.footnote) }
-                if pulls.isEmpty && error.isEmpty {
-                    Text("没有合并请求").foregroundStyle(LanTheme.secondary).padding(.top, 20)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                .listRowSeparator(.hidden)
+            }
+
+            if !error.isEmpty {
+                Section {
+                    InlineNotice(text: error, tone: .error)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
                 }
-                ForEach(pulls) { pull in
-                    NavigationLink { PullDetailView(repo: repo, number: pull.number, preview: pull) } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Pill(text: pull.draft ? "草稿" : (pull.merged ? "已合并" : pull.state), color: LanTheme.accent)
-                                Text("#\(pull.number)").font(.caption.monospaced()).foregroundStyle(LanTheme.tertiary)
-                            }
-                            Text(pull.title).font(.body.weight(.semibold)).foregroundStyle(LanTheme.text).lineLimit(3)
-                            if let head = pull.head?.ref, let base = pull.base?.ref {
-                                Text("\(head) → \(base)").font(.caption.monospaced()).foregroundStyle(LanTheme.secondary)
-                            }
+            } else if loading && pulls.isEmpty {
+                Section {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else if pulls.isEmpty {
+                Section {
+                    StatusBlock(
+                        title: "没有合并请求",
+                        message: state == "open" ? "点右上角可以新建一个合并请求。" : "关闭或合并后的请求会出现在这里。"
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            } else {
+                Section {
+                    ForEach(pulls) { pull in
+                        NavigationLink {
+                            PullDetailView(repo: repo, number: pull.number, preview: pull)
+                        } label: {
+                            pullRow(pull)
                         }
-                        .lanCard()
                     }
-                    .buttonStyle(.plain)
                 }
             }
-            .padding(16)
         }
-        .lanScreen()
+        .listStyle(.insetGrouped)
+        .lanListBackground()
         .navigationTitle("合并请求")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -295,14 +417,48 @@ struct PullListView: View {
                 Button {
                     if app.requireToken() { creating = true }
                 } label: { Image(systemName: "plus") }
+                .accessibilityLabel("新建合并请求")
             }
         }
         .task(id: state) { await load() }
         .refreshable { await load() }
-        .sheet(isPresented: $creating) { NewPullSheet(repo: repo) { Task { await load() } } }
+        .sheet(isPresented: $creating) {
+            NewPullSheet(repo: repo) { Task { await load() } }
+        }
+    }
+
+    private func pullRow(_ pull: GHPull) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: pull.merged ? "arrow.triangle.merge" : (pull.state == "open" ? "arrow.triangle.pull" : "checkmark.circle"))
+                    .font(.subheadline)
+                    .foregroundStyle(pull.state == "open" && !pull.merged ? LanTheme.accent : LanTheme.tertiary)
+                    .padding(.top, 2)
+                Text(pull.title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(LanTheme.text)
+                    .lineLimit(3)
+            }
+            HStack(spacing: 8) {
+                Text("#\(pull.number)")
+                    .font(.caption.monospaced())
+                if pull.draft { Text("草稿") }
+                if pull.merged { Text("已合并") }
+                if let head = pull.head?.ref, let base = pull.base?.ref {
+                    Text("\(head) → \(base)").font(.caption.monospaced())
+                }
+                Spacer()
+            }
+            .font(.caption)
+            .foregroundStyle(LanTheme.tertiary)
+            .padding(.leading, 24)
+        }
+        .padding(.vertical, 2)
     }
 
     private func load() async {
+        loading = true
+        defer { loading = false }
         do {
             let page = try await app.client.pulls(owner: repo.owner.login, name: repo.name, state: state, page: 1)
             pulls = page.items
@@ -328,94 +484,137 @@ struct PullDetailView: View {
     @State private var reviewLine = ""
     @State private var error = ""
     @State private var confirmMerge = false
+    @State private var showReviewForm = false
 
     private var shown: GHPull { pull ?? preview }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(shown.title).font(.title3.weight(.bold))
-                    if let head = shown.head?.ref, let base = shown.base?.ref {
-                        Text("\(head) → \(base)").font(.subheadline.monospaced()).foregroundStyle(LanTheme.accent)
-                    }
-                    Text("\(shown.commits) 个提交 · \(shown.changedFiles) 个文件")
-                        .font(.caption)
-                        .foregroundStyle(LanTheme.tertiary)
-                    MarkdownBody(text: shown.body ?? "")
+                VStack(alignment: .leading, spacing: 16) {
+                    header
                     if !files.isEmpty {
-                        SectionLabel(text: "文件")
-                        ForEach(files) { file in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(file.filename).font(.caption.monospaced()).lineLimit(2)
-                                    Spacer()
-                                    Text("+\(file.additions) -\(file.deletions)").font(.caption2.monospaced()).foregroundStyle(LanTheme.secondary)
+                        VStack(alignment: .leading, spacing: 10) {
+                            SectionLabel(text: "文件 \(files.count)")
+                            ForEach(Array(files.enumerated()), id: \.element.id) { index, file in
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack {
+                                        Text(file.filename)
+                                            .font(.caption.monospaced())
+                                            .foregroundStyle(LanTheme.text)
+                                            .lineLimit(2)
+                                        Spacer()
+                                        Text("+\(file.additions) -\(file.deletions)")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(LanTheme.secondary)
+                                    }
+                                    if let patch = file.patch, !patch.isEmpty {
+                                        Text(patch)
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(LanTheme.secondary)
+                                            .lineLimit(10)
+                                            .textSelection(.enabled)
+                                    }
                                 }
-                                if let patch = file.patch, !patch.isEmpty {
-                                    Text(patch)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(LanTheme.secondary)
-                                        .lineLimit(12)
+                                if index < files.count - 1 {
+                                    Divider().overlay(LanTheme.separator)
+                                }
+                            }
+                        }
+                        .lanCard(padding: 14)
+                    }
+
+                    if !reviews.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            SectionLabel(text: "行内评论 \(reviews.count)")
+                            ForEach(Array(reviews.enumerated()), id: \.element.id) { index, review in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("\(review.path)\(review.line.map { ":\($0)" } ?? "")")
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(LanTheme.accent)
+                                    Text(review.user?.login ?? "")
+                                        .font(.caption)
+                                        .foregroundStyle(LanTheme.tertiary)
+                                    Text(review.body)
+                                        .font(.subheadline)
+                                        .foregroundStyle(LanTheme.text)
                                         .textSelection(.enabled)
                                 }
+                                if index < reviews.count - 1 {
+                                    Divider().overlay(LanTheme.separator)
+                                }
                             }
                         }
+                        .lanCard(padding: 14)
                     }
-                    if !reviews.isEmpty {
-                        SectionLabel(text: "行内评论")
-                        ForEach(reviews) { review in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("\(review.path)\(review.line.map { ":\($0)" } ?? "")")
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(LanTheme.accent)
-                                Text(review.user?.login ?? "").font(.caption).foregroundStyle(LanTheme.tertiary)
-                                Text(review.body).font(.subheadline).foregroundStyle(LanTheme.text).textSelection(.enabled)
+
+                    DisclosureGroup(isExpanded: $showReviewForm) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextField("文件路径", text: $reviewPath)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .padding(10)
+                                .lanGlassField()
+                            TextField("行号", text: $reviewLine)
+                                .keyboardType(.numberPad)
+                                .padding(10)
+                                .lanGlassField()
+                            TextField("评论内容", text: $reviewBody, axis: .vertical)
+                                .lineLimit(2...5)
+                                .padding(10)
+                                .lanGlassField()
+                            Button("发表行内评论") { Task { await sendReview() } }
+                                .buttonStyle(QuietButtonStyle())
+                            Text(app.tokenSaved ? "评论只发送给 GitHub 官方接口。" : "没有令牌时只能查看，不能发表评论。")
+                                .font(.caption)
+                                .foregroundStyle(LanTheme.tertiary)
+                        }
+                        .padding(.top, 8)
+                    } label: {
+                        Label("写行内评论", systemImage: "text.bubble")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(LanTheme.text)
+                    }
+                    .lanCard(padding: 14)
+
+                    if !comments.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            SectionLabel(text: "评论 \(comments.count)")
+                            ForEach(Array(comments.enumerated()), id: \.element.id) { index, comment in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 8) {
+                                        AvatarView(url: comment.user?.avatarUrl, name: comment.user?.login ?? "某", size: 22)
+                                        Text(comment.user?.login ?? "某人")
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(LanTheme.text)
+                                        Spacer()
+                                        Text(lanRelative(comment.createdAt))
+                                            .font(.caption)
+                                            .foregroundStyle(LanTheme.tertiary)
+                                    }
+                                    MarkdownBody(text: comment.body)
+                                }
+                                if index < comments.count - 1 {
+                                    Divider().overlay(LanTheme.separator)
+                                }
                             }
-                            .lanCard()
                         }
+                        .lanCard(padding: 14)
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        SectionLabel(text: "写行内评论")
-                        TextField("文件路径", text: $reviewPath)
-                        TextField("行号", text: $reviewLine).keyboardType(.numberPad)
-                        TextField("评论", text: $reviewBody, axis: .vertical).lineLimit(2...4)
-                        Button("发表行内评论") { Task { await sendReview() } }
-                            .buttonStyle(QuietButtonStyle())
-                        Text(app.tokenSaved ? "写评论需要令牌，并且只发给官方。" : "没有令牌时只能看，不能发表。")
-                            .font(.caption2)
-                            .foregroundStyle(LanTheme.tertiary)
-                    }
-                    .padding(12)
-                    .lanGlassField(radius: 16)
-                    ForEach(comments) { comment in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(comment.user?.login ?? "某人").font(.subheadline.weight(.semibold))
-                            MarkdownBody(text: comment.body)
-                        }
-                        .lanCard()
-                    }
+
                     if shown.state == "open" && !shown.merged {
                         Button("合并到目标分支") { confirmMerge = true }
                             .buttonStyle(QuietButtonStyle())
                     }
-                    if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(LanTheme.danger) }
+                    if !error.isEmpty {
+                        InlineNotice(text: error, tone: .error)
+                    }
                 }
                 .padding(16)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("写评论", text: $draft, axis: .vertical)
-                    .lineLimit(1...4)
-                    .padding(10)
-                    .lanGlassField(radius: 12)
-                Button("发送") { Task { await send() } }
-                    .font(.subheadline.weight(.bold))
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .padding(12)
-            .lanGlassPanel(radius: 16)
+            composer
         }
-        .lanScreen()
+        .background(LanTheme.bg.ignoresSafeArea())
         .navigationTitle("合并请求")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("合并后会写入目标分支。", isPresented: $confirmMerge, titleVisibility: .visible) {
@@ -423,6 +622,56 @@ struct PullDetailView: View {
             Button("取消", role: .cancel) {}
         }
         .task { await load() }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: shown.merged ? "arrow.triangle.merge" : "arrow.triangle.pull")
+                    .foregroundStyle(shown.merged ? LanTheme.tertiary : LanTheme.accent)
+                Text("#\(shown.number)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(LanTheme.tertiary)
+                if shown.draft { Pill(text: "草稿", color: LanTheme.secondary) }
+                if shown.merged { Pill(text: "已合并", color: LanTheme.secondary) }
+                Spacer()
+            }
+            Text(shown.title)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(LanTheme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if let head = shown.head?.ref, let base = shown.base?.ref {
+                Text("\(head) → \(base)")
+                    .font(.subheadline.monospaced())
+                    .foregroundStyle(LanTheme.accent)
+            }
+            Text("\(shown.commits) 个提交 · \(shown.changedFiles) 个文件")
+                .font(.caption)
+                .foregroundStyle(LanTheme.tertiary)
+            MarkdownBody(text: shown.body ?? "")
+        }
+        .lanCard(padding: 16)
+    }
+
+    private var composer: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField("写评论", text: $draft, axis: .vertical)
+                .lineLimit(1...4)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .lanGlassField()
+            Button("发送") { Task { await send() } }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(LanTheme.accent)
+                .padding(.vertical, 10)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(LanTheme.surface)
+        .overlay(alignment: .top) {
+            Divider().overlay(LanTheme.separator)
+        }
     }
 
     private func load() async {
@@ -504,45 +753,56 @@ struct NewPullSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+            List {
+                Section("合并请求") {
                     TextField("标题", text: $title)
-                        .padding(12)
-                        .lanGlassField(radius: 14)
-                    TextField("说明", text: $bodyText, axis: .vertical)
-                        .lineLimit(4...8)
-                        .padding(12)
-                        .lanGlassField(radius: 14)
-                    Text("从").font(.caption).foregroundStyle(LanTheme.tertiary)
+                    TextField("说明（支持 Markdown）", text: $bodyText, axis: .vertical)
+                        .lineLimit(4...10)
+                }
+                Section {
                     TextField("head 分支", text: $head)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .padding(12)
-                        .lanGlassField(radius: 14)
-                    Text("合并到").font(.caption).foregroundStyle(LanTheme.tertiary)
                     TextField("base 分支", text: $base)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .padding(12)
-                        .lanGlassField(radius: 14)
                     if !branches.isEmpty {
                         Text("已有分支：" + branches.prefix(8).map(\.name).joined(separator: "、"))
                             .font(.caption)
                             .foregroundStyle(LanTheme.secondary)
                     }
-                    if !error.isEmpty { Text(error).foregroundStyle(LanTheme.danger).font(.footnote) }
-                    Button { Task { await create() } } label: {
-                        if busy { ProgressView().tint(LanTheme.accentInk) } else { Text("创建合并请求") }
+                } header: {
+                    Text("分支")
+                } footer: {
+                    Text("从 head 分支合并到 base 分支。")
+                }
+                if !error.isEmpty {
+                    Section {
+                        InlineNotice(text: error, tone: .error)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets())
                     }
-                    .buttonStyle(PrimaryButtonStyle())
+                }
+                Section {
+                    Button {
+                        Task { await create() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if busy { ProgressView() } else { Text("创建合并请求").font(.headline) }
+                            Spacer()
+                        }
+                    }
                     .disabled(busy)
                 }
-                .padding(20)
             }
-            .lanScreen()
+            .listStyle(.insetGrouped)
+            .lanListBackground()
             .navigationTitle("新建合并请求")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            }
             .task { await loadBranches() }
         }
     }

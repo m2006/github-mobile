@@ -26,9 +26,18 @@ struct GitHubWebScreen: View {
             Text(banner)
                 .font(.footnote)
                 .foregroundStyle(LanTheme.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-            translationBar
+            if let status = translator.status, !status.isEmpty {
+                InlineNotice(text: status)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            } else if translator.enabled && translator.working {
+                InlineNotice(text: "正在用手机本地的 Apple 翻译把网页译成中文…")
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            }
             ZStack {
                 GitHubWebView(
                     url: URL(string: page) ?? URL(string: "https://github.com")!,
@@ -59,33 +68,20 @@ struct GitHubWebScreen: View {
         .modifier(LocalTranslationHost(translator: translator))
         .navigationTitle(kind == .emailLogin ? "邮箱登录" : "网页端")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    translator.toggle()
+                } label: {
+                    Image(systemName: translator.enabled ? "character.book.closed.fill" : "translate")
+                }
+                .accessibilityLabel(translator.buttonTitle)
+            }
+        }
     }
 
     private var proxyPort: UInt16? {
         routes.mode == .ssh ? routes.socksPort : nil
-    }
-
-    private var translationBar: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                translator.toggle()
-            } label: {
-                Label(translator.buttonTitle, systemImage: "translate")
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            if let status = translator.status {
-                Text(status)
-                    .font(.caption)
-                    .foregroundStyle(LanTheme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if translator.enabled && translator.working {
-                Text("正在用手机本地的 Apple 翻译把网页译成中文…")
-                    .font(.caption)
-                    .foregroundStyle(LanTheme.secondary)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
     }
 
     private var banner: String {
@@ -93,15 +89,15 @@ struct GitHubWebScreen: View {
             if routes.mode == .ssh && routes.socksPort == nil {
                 return "这是 GitHub 自己的登录页。先连上 SSH，网页才会走你的代理打开。"
             }
-            return "这是 GitHub 自己的登录页。在这里用邮箱登录只让网页端登录；原生的我的仓库、新建仓库、提交仍然需要令牌。"
+            return "这是 GitHub 的登录页。网页登录只作用于网页端，原生功能仍需要个人访问令牌。"
         }
         if routes.mode == .ssh && routes.socksPort == nil {
-            return "网页端会走你的 SSH 代理。先在设置里连上服务器。"
+            return "网页端会走你的 SSH 代理，请先在设置里连接服务器。"
         }
         if routes.mode == .ssh {
-            return "这条网页走你自己的 SSH 代理。网页登录不会变成原生令牌。"
+            return "网页通过你的 SSH 代理打开，登录状态不会变成原生令牌。"
         }
-        return "这是应用内网页。网页登录不会写入原生令牌。"
+        return "这是应用内网页，登录状态不会写入原生令牌。"
     }
 
     private func statusCard(title: String, message: String, retry: Bool = false) -> some View {

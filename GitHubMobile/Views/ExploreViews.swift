@@ -18,60 +18,80 @@ struct ExploreView: View {
     @State private var error = ""
     @State private var loading = false
     @State private var searched = false
+    @State private var nextPage: Int?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                LineStatusBar()
-                Picker("搜索", selection: $kind) {
+        List {
+            Section {
+                Picker("搜索类型", selection: $kind) {
                     ForEach(ExploreKind.allCases) { item in
                         Text(item.rawValue).tag(item)
                     }
                 }
                 .pickerStyle(.segmented)
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(LanTheme.tertiary)
-                    TextField(placeholder, text: $query)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.search)
-                        .onSubmit { Task { await search() } }
-                    if !query.isEmpty {
-                        Button { query = ""; clear() } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(LanTheme.tertiary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(12)
-                .lanGlassField(radius: 14)
-                if query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
-                    Button(loading ? "搜索中" : "搜索") { Task { await search() } }
-                        .buttonStyle(QuietButtonStyle())
-                        .disabled(loading)
-                }
-                if kind == .code && !app.tokenSaved {
-                    Text("代码搜索要带令牌，这是 GitHub 接口的规定。令牌只发给官方，不经过镜像。仓库和用户搜索不用登录。")
-                        .font(.footnote)
-                        .foregroundStyle(LanTheme.tertiary)
-                }
-                if loading && currentEmpty {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
-                } else if !error.isEmpty {
-                    StatusBlock(title: "没有结果", message: error) { Task { await search() } }
-                } else if !searched {
-                    StatusBlock(title: "搜索公开的 GitHub", message: "可以搜仓库和用户，不用登录。打开一个仓库后能看代码、README、提交、分支、标签、发行版、议题、合并请求和 Actions。")
-                } else if currentEmpty {
-                    Text("没有匹配").foregroundStyle(LanTheme.secondary)
-                } else {
-                    results
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                .listRowSeparator(.hidden)
+            }
+
+            if kind == .code && !app.tokenSaved {
+                Section {
+                    InlineNotice(text: "代码搜索需要令牌，这是 GitHub 接口的规定。仓库和用户搜索不用登录。")
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
                 }
             }
-            .padding(16)
+
+            Section {
+                if loading && currentEmpty {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if !error.isEmpty {
+                    StatusBlock(title: "搜索没有完成", message: error) {
+                        Task { await search(reset: true) }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else if !searched {
+                    StatusBlock(title: "搜索 GitHub", message: "可以搜索公开仓库和用户，不需要登录。在右上角输入关键词后按搜索。")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if currentEmpty {
+                    StatusBlock(title: "没有匹配", message: "换一个关键词试试。")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else {
+                    results
+                    if nextPage != nil {
+                        Button(loading ? "加载中…" : "加载更多") {
+                            Task { await loadMore() }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .disabled(loading)
+                        .listRowBackground(Color.clear)
+                    }
+                }
+            }
         }
-        .lanScreen()
+        .listStyle(.insetGrouped)
+        .lanListBackground()
         .navigationTitle("搜索")
-        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: placeholder)
+        .onSubmit(of: .search) {
+            Task { await search(reset: true) }
+        }
+        .onChange(of: kind) { _, _ in
+            clear()
+        }
+        .onChange(of: query) { _, value in
+            if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                clear()
+            }
+        }
     }
 
     private var placeholder: String {
@@ -94,39 +114,48 @@ struct ExploreView: View {
         switch kind {
         case .repos:
             ForEach(repos) { repo in
-                NavigationLink { RepoDetailView(preview: repo) } label: { RepoCard(repo: repo) }
-                    .buttonStyle(.plain)
+                NavigationLink {
+                    RepoDetailView(preview: repo)
+                } label: {
+                    RepoRow(repo: repo)
+                }
             }
         case .users:
             ForEach(users) { user in
-                NavigationLink { UserDetailView(login: user.login) } label: {
+                NavigationLink {
+                    UserDetailView(login: user.login)
+                } label: {
                     HStack(spacing: 12) {
-                        AvatarView(url: user.avatarUrl, name: user.login, size: 40)
+                        AvatarView(url: user.avatarUrl, name: user.login, size: 38)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(user.login).font(.body.weight(.semibold)).foregroundStyle(LanTheme.text)
+                            Text(user.login)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(LanTheme.text)
                             if let name = user.name, !name.isEmpty {
-                                Text(name).font(.caption).foregroundStyle(LanTheme.secondary)
+                                Text(name)
+                                    .font(.caption)
+                                    .foregroundStyle(LanTheme.secondary)
                             }
                         }
                         Spacer()
                     }
-                    .lanCard()
                 }
-                .buttonStyle(.plain)
             }
         case .code:
             ForEach(codes) { item in
                 NavigationLink {
                     FileScreen(repo: item.repository, branch: item.repository.defaultBranch, path: item.path, name: item.name)
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(item.path).font(.subheadline.monospaced()).foregroundStyle(LanTheme.text).lineLimit(2)
-                        Text(item.repository.fullName).font(.caption).foregroundStyle(LanTheme.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.path)
+                            .font(.subheadline.monospaced())
+                            .foregroundStyle(LanTheme.text)
+                            .lineLimit(2)
+                        Text(item.repository.fullName)
+                            .font(.caption)
+                            .foregroundStyle(LanTheme.secondary)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .lanCard()
                 }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -137,29 +166,38 @@ struct ExploreView: View {
         codes = []
         error = ""
         searched = false
+        nextPage = nil
     }
 
-    private func search() async {
+    private func search(reset: Bool) async {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count >= 2 else { return }
         loading = true
         error = ""
         defer { loading = false; searched = true }
+        let page = reset ? 1 : (nextPage ?? 1)
         do {
             switch kind {
             case .repos:
-                let page = try await app.client.searchRepos(query: text, page: 1)
-                repos = page.items
+                let result = try await app.client.searchRepos(query: text, page: page)
+                repos = reset ? result.items : repos + result.items
+                nextPage = result.nextPage
             case .users:
-                let page = try await app.client.searchUsers(query: text, page: 1)
-                users = page.items
+                let result = try await app.client.searchUsers(query: text, page: page)
+                users = reset ? result.items : users + result.items
+                nextPage = result.nextPage
             case .code:
-                let page = try await app.client.searchCode(query: text, page: 1)
-                codes = page.items
+                let result = try await app.client.searchCode(query: text, page: page)
+                codes = reset ? result.items : codes + result.items
+                nextPage = result.nextPage
             }
         } catch {
             self.error = lanMessage(error)
         }
+    }
+
+    private func loadMore() async {
+        await search(reset: false)
     }
 }
 
@@ -171,30 +209,56 @@ struct UserDetailView: View {
     @State private var error = ""
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if let user {
-                    HStack(spacing: 12) {
+        List {
+            if let user {
+                Section {
+                    HStack(alignment: .top, spacing: 12) {
                         AvatarView(url: user.avatarUrl, name: user.login, size: 56)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(user.name?.isEmpty == false ? user.name! : user.login).font(.title3.weight(.bold))
-                            Text("@\(user.login)").foregroundStyle(LanTheme.secondary)
+                            Text(user.name?.isEmpty == false ? user.name! : user.login)
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(LanTheme.text)
+                            Text("@\(user.login)")
+                                .font(.subheadline)
+                                .foregroundStyle(LanTheme.secondary)
                             if let bio = user.bio, !bio.isEmpty {
-                                Text(bio).font(.footnote).foregroundStyle(LanTheme.tertiary)
+                                Text(bio)
+                                    .font(.footnote)
+                                    .foregroundStyle(LanTheme.secondary)
+                            }
+                            if let followers = user.followers, let following = user.following {
+                                Text("\(followers) 关注者 · \(following) 正在关注")
+                                    .font(.caption)
+                                    .foregroundStyle(LanTheme.tertiary)
                             }
                         }
                     }
-                    .lanCard()
-                }
-                if !error.isEmpty { Text(error).foregroundStyle(LanTheme.danger).font(.footnote) }
-                ForEach(repos) { repo in
-                    NavigationLink { RepoDetailView(preview: repo) } label: { RepoCard(repo: repo) }
-                        .buttonStyle(.plain)
+                    .padding(.vertical, 4)
                 }
             }
-            .padding(16)
+
+            if !error.isEmpty {
+                Section {
+                    InlineNotice(text: error, tone: .error)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                }
+            }
+
+            if !repos.isEmpty {
+                Section("仓库") {
+                    ForEach(repos) { repo in
+                        NavigationLink {
+                            RepoDetailView(preview: repo)
+                        } label: {
+                            RepoRow(repo: repo)
+                        }
+                    }
+                }
+            }
         }
-        .lanScreen()
+        .listStyle(.insetGrouped)
+        .lanListBackground()
         .navigationTitle(login)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }

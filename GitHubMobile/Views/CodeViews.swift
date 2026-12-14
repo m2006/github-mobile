@@ -23,34 +23,47 @@ struct CodeBrowser: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+        List {
+            Section {
                 Text(path.isEmpty ? branch : "\(branch) / \(path)")
                     .font(.caption.monospaced())
-                    .foregroundStyle(LanTheme.tertiary)
-                HStack {
-                    Image(systemName: "line.3.horizontal.decrease").foregroundStyle(LanTheme.tertiary)
-                    TextField("过滤当前目录", text: $filter)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    .foregroundStyle(LanTheme.secondary)
+                SearchField(text: $filter, placeholder: "过滤当前目录")
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    .listRowSeparator(.hidden)
+            }
+            .listRowBackground(Color.clear)
+
+            if loading && items.isEmpty {
+                Section {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
-                .padding(10)
-                .lanGlassField(radius: 12)
-                if loading && items.isEmpty {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
-                } else if !error.isEmpty {
+            } else if !error.isEmpty {
+                Section {
                     StatusBlock(title: "目录没有打开", message: error) { Task { await load() } }
-                } else if shown.isEmpty {
-                    Text("这个目录是空的").foregroundStyle(LanTheme.secondary).padding(.top, 12)
-                } else {
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else if shown.isEmpty {
+                Section {
+                    StatusBlock(title: "这个目录是空的", message: "点右上角可以新建一个文件。")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else {
+                Section {
                     ForEach(shown) { item in
                         row(item)
                     }
                 }
             }
-            .padding(16)
         }
-        .lanScreen()
+        .listStyle(.insetGrouped)
+        .lanListBackground()
         .navigationTitle(path.isEmpty ? "代码" : (path.split(separator: "/").last.map(String.init) ?? "代码"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -59,6 +72,7 @@ struct CodeBrowser: View {
                     NavigationLink {
                         FileCommitView(repo: repo, branch: branch, directory: path, existingPath: nil, existingSHA: nil, initialText: "", reloadToken: $reloadToken)
                     } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("新建文件")
                 } else {
                     Button { _ = app.requireToken() } label: { Image(systemName: "plus") }
                 }
@@ -74,12 +88,10 @@ struct CodeBrowser: View {
             NavigationLink {
                 CodeBrowser(repo: repo, branch: branch, path: item.path)
             } label: { rowLabel(item) }
-            .buttonStyle(.plain)
         } else {
             NavigationLink {
                 FileScreen(repo: repo, branch: branch, path: item.path, name: item.name, reloadToken: $reloadToken)
             } label: { rowLabel(item) }
-            .buttonStyle(.plain)
         }
     }
 
@@ -89,17 +101,18 @@ struct CodeBrowser: View {
                 .frame(width: 22)
                 .foregroundStyle(item.type == "dir" ? LanTheme.accent : LanTheme.secondary)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.name).foregroundStyle(LanTheme.text).lineLimit(1)
+                Text(item.name)
+                    .foregroundStyle(LanTheme.text)
+                    .lineLimit(1)
                 if item.type == "file" {
-                    Text(byteLabel(item.size)).font(.caption2).foregroundStyle(LanTheme.tertiary)
+                    Text(byteLabel(item.size))
+                        .font(.caption2)
+                        .foregroundStyle(LanTheme.tertiary)
                 }
             }
             Spacer()
-            Image(systemName: "chevron.right").font(.caption).foregroundStyle(LanTheme.tertiary)
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 12)
-        .lanGlassField(radius: 14)
+        .padding(.vertical, 2)
     }
 
     private func symbol(_ item: GHContent) -> String {
@@ -162,7 +175,9 @@ struct FileScreen: View {
                 }
             } else if let text {
                 if !note.isEmpty {
-                    Text(note).font(.footnote).foregroundStyle(LanTheme.secondary).padding(.horizontal, 16).padding(.top, 8)
+                    InlineNotice(text: note)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
                 }
                 CodeCanvas(text: text, path: path)
             }
@@ -513,9 +528,9 @@ struct CodeTextView: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
         view.delegate = context.coordinator
-        view.backgroundColor = UIColor(red: 0.047, green: 0.059, blue: 0.090, alpha: 1)
-        view.textColor = UIColor(red: 0.93, green: 0.95, blue: 0.98, alpha: 1)
-        view.tintColor = UIColor(red: 0.275, green: 0.878, blue: 0.769, alpha: 1)
+        view.backgroundColor = UIColor(LanTheme.codeBG)
+        view.textColor = UIColor(LanTheme.text)
+        view.tintColor = UIColor(LanTheme.accent)
         view.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
         view.autocorrectionType = .no
         view.autocapitalizationType = .none

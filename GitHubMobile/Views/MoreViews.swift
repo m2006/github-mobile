@@ -9,38 +9,80 @@ struct NotificationsView: View {
     @State private var loading = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if !app.tokenSaved {
-                    StatusBlock(title: "通知需要令牌", message: "GitHub 的通知接口必须登录。公开仓库、用户和代码在「搜索」。")
-                } else if loading && items.isEmpty {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 30)
-                } else if !error.isEmpty {
+        List {
+            if !app.tokenSaved {
+                Section {
+                    StatusBlock(title: "通知需要登录", message: "在「设置」里保存个人访问令牌后就能看到 GitHub 通知。公开内容可以在「搜索」里浏览。")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else if loading && items.isEmpty {
+                Section {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else if !error.isEmpty {
+                Section {
                     StatusBlock(title: "通知没有读到", message: error) { Task { await load() } }
-                } else if items.isEmpty {
-                    StatusBlock(title: "没有通知", message: "接口返回的就是空列表。")
-                } else {
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else if items.isEmpty {
+                Section {
+                    StatusBlock(title: "没有通知", message: "有新的议题、合并请求或提及时会出现在这里。")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else {
+                Section {
                     ForEach(items) { item in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(item.subject.type).font(.caption.weight(.semibold)).foregroundStyle(LanTheme.accent)
-                                Spacer()
-                                if item.unread { Circle().fill(LanTheme.accent).frame(width: 8, height: 8) }
+                        HStack(alignment: .top, spacing: 10) {
+                            Circle()
+                                .fill(item.unread ? LanTheme.accent : Color.clear)
+                                .frame(width: 8, height: 8)
+                                .padding(.top, 6)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.subject.title)
+                                    .font(.body.weight(item.unread ? .semibold : .regular))
+                                    .foregroundStyle(LanTheme.text)
+                                    .lineLimit(3)
+                                Text("\(item.repository.fullName) · \(item.reason) · \(lanRelative(item.updatedAt))")
+                                    .font(.caption)
+                                    .foregroundStyle(LanTheme.secondary)
+                                    .lineLimit(1)
                             }
-                            Text(item.subject.title).font(.body.weight(.semibold)).foregroundStyle(LanTheme.text)
-                            Text("\(item.repository.fullName) · \(item.reason) · \(lanRelative(item.updatedAt))")
-                                .font(.caption)
-                                .foregroundStyle(LanTheme.tertiary)
+                            Spacer(minLength: 0)
                         }
-                        .lanCard()
+                        .padding(.vertical, 3)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            if item.unread {
+                                Button {
+                                    Task { await markRead(item) }
+                                } label: {
+                                    Label("已读", systemImage: "checkmark.circle")
+                                }
+                                .tint(LanTheme.accent)
+                            }
+                        }
                     }
                 }
             }
-            .padding(16)
         }
-        .lanScreen()
+        .listStyle(.insetGrouped)
+        .lanListBackground()
         .navigationTitle("通知")
-        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            if app.tokenSaved && items.contains(where: \.unread) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("全部已读") {
+                        Task { await markAllRead() }
+                    }
+                }
+            }
+        }
         .task { await load() }
         .refreshable { await load() }
     }
@@ -56,6 +98,29 @@ struct NotificationsView: View {
             self.error = lanMessage(error)
         }
     }
+
+    private func markRead(_ item: GHNotification) async {
+        do {
+            try await app.client.markNotificationRead(id: item.id)
+            if let index = items.firstIndex(where: { $0.id == item.id }) {
+                items[index].unread = false
+            }
+        } catch {
+            app.flash(lanMessage(error), good: false)
+        }
+    }
+
+    private func markAllRead() async {
+        do {
+            try await app.client.markAllNotificationsRead()
+            for index in items.indices {
+                items[index].unread = false
+            }
+            app.flash("已全部标为已读")
+        } catch {
+            app.flash(lanMessage(error), good: false)
+        }
+    }
 }
 
 struct TagsView: View {
@@ -65,18 +130,41 @@ struct TagsView: View {
     @State private var error = ""
 
     var body: some View {
-        resourceList(title: "标签", error: error, isEmpty: tags.isEmpty, empty: "没有标签") {
-            ForEach(tags) { tag in
-                HStack {
-                    Text(tag.name).font(.body.weight(.semibold)).foregroundStyle(LanTheme.text)
-                    Spacer()
-                    if let sha = tag.commit?.sha {
-                        Text(String(sha.prefix(7))).font(.caption.monospaced()).foregroundStyle(LanTheme.tertiary)
+        List {
+            if !error.isEmpty {
+                Section {
+                    InlineNotice(text: error, tone: .error)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                }
+            } else if tags.isEmpty {
+                Section {
+                    StatusBlock(title: "没有标签", message: "这个仓库还没有标签。")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else {
+                Section {
+                    ForEach(tags) { tag in
+                        HStack {
+                            Text(tag.name)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(LanTheme.text)
+                            Spacer()
+                            if let sha = tag.commit?.sha {
+                                Text(String(sha.prefix(7)))
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(LanTheme.tertiary)
+                            }
+                        }
                     }
                 }
-                .lanCard()
             }
         }
+        .listStyle(.insetGrouped)
+        .lanListBackground()
+        .navigationTitle("标签")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
@@ -93,21 +181,47 @@ struct ReleasesView: View {
     @State private var error = ""
 
     var body: some View {
-        resourceList(title: "发行版", error: error, isEmpty: releases.isEmpty, empty: "没有发行版") {
-            ForEach(releases) { release in
-                NavigationLink { ReleaseDetailView(release: release) } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(release.name?.isEmpty == false ? release.name! : release.tagName)
-                            .font(.body.weight(.semibold)).foregroundStyle(LanTheme.text)
-                        Text(release.tagName).font(.caption.monospaced()).foregroundStyle(LanTheme.accent)
-                        Text(lanRelative(release.publishedAt)).font(.caption).foregroundStyle(LanTheme.tertiary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .lanCard()
+        List {
+            if !error.isEmpty {
+                Section {
+                    InlineNotice(text: error, tone: .error)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
                 }
-                .buttonStyle(.plain)
+            } else if releases.isEmpty {
+                Section {
+                    StatusBlock(title: "没有发行版", message: "这个仓库还没有发布版本。")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else {
+                Section {
+                    ForEach(releases) { release in
+                        NavigationLink {
+                            ReleaseDetailView(release: release)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(release.name?.isEmpty == false ? release.name! : release.tagName)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(LanTheme.text)
+                                HStack(spacing: 8) {
+                                    Text(release.tagName)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(LanTheme.accent)
+                                    Text(lanRelative(release.publishedAt))
+                                        .font(.caption)
+                                        .foregroundStyle(LanTheme.tertiary)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+        .listStyle(.insetGrouped)
+        .lanListBackground()
+        .navigationTitle("发行版")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
@@ -126,35 +240,48 @@ struct ReleaseDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(release.tagName).font(.headline).foregroundStyle(LanTheme.accent)
+            VStack(alignment: .leading, spacing: 16) {
+                Text(release.tagName)
+                    .font(.subheadline.monospaced().weight(.semibold))
+                    .foregroundStyle(LanTheme.accent)
                 MarkdownBody(text: release.body ?? "")
                 if !release.assets.isEmpty {
                     SectionLabel(text: "附件")
-                    ForEach(release.assets) { asset in
-                        Button {
-                            Task { await download(asset) }
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(asset.name).font(.subheadline).foregroundStyle(LanTheme.text)
-                                    Text(byteCount(asset.size)).font(.caption).foregroundStyle(LanTheme.tertiary)
+                    VStack(spacing: 0) {
+                        ForEach(Array(release.assets.enumerated()), id: \.element.id) { index, asset in
+                            Button {
+                                Task { await download(asset) }
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(asset.name)
+                                            .font(.subheadline)
+                                            .foregroundStyle(LanTheme.text)
+                                        Text(byteCount(asset.size))
+                                            .font(.caption)
+                                            .foregroundStyle(LanTheme.tertiary)
+                                    }
+                                    Spacer()
+                                    if busyID == asset.id {
+                                        ProgressView()
+                                    } else {
+                                        Image(systemName: "arrow.down.circle")
+                                            .foregroundStyle(LanTheme.accent)
+                                    }
                                 }
-                                Spacer()
-                                if busyID == asset.id {
-                                    ProgressView()
-                                } else {
-                                    Image(systemName: "arrow.down.circle").foregroundStyle(LanTheme.accent)
-                                }
+                                .padding(.vertical, 10)
                             }
-                            .lanCard()
+                            .buttonStyle(.plain)
+                            .disabled(busyID != nil)
+                            if index < release.assets.count - 1 {
+                                Divider().overlay(LanTheme.separator)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(busyID != nil)
                     }
+                    .lanCard(padding: 14)
                 }
                 if !message.isEmpty {
-                    Text(message).font(.footnote).foregroundStyle(LanTheme.danger)
+                    InlineNotice(text: message, tone: .error)
                 }
             }
             .padding(16)
@@ -208,21 +335,43 @@ struct ActionsListView: View {
     @State private var error = ""
 
     var body: some View {
-        resourceList(title: "Actions", error: error, isEmpty: runs.isEmpty, empty: "没有公开的运行记录") {
-            ForEach(runs) { run in
-                NavigationLink { ActionJobsView(repo: repo, run: run) } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(run.displayTitle ?? run.name ?? "运行 \(run.runNumber)")
-                            .font(.body.weight(.semibold)).foregroundStyle(LanTheme.text).lineLimit(2)
-                        Text("\(run.conclusion ?? run.status ?? "") · \(run.headBranch ?? "") · \(lanRelative(run.createdAt))")
-                            .font(.caption).foregroundStyle(LanTheme.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .lanCard()
+        List {
+            if !error.isEmpty {
+                Section {
+                    InlineNotice(text: error, tone: .error)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
                 }
-                .buttonStyle(.plain)
+            } else if runs.isEmpty {
+                Section {
+                    StatusBlock(title: "没有运行记录", message: "这个仓库还没有公开的 Actions 运行记录。")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else {
+                Section {
+                    ForEach(runs) { run in
+                        NavigationLink {
+                            ActionJobsView(repo: repo, run: run)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(run.displayTitle ?? run.name ?? "运行 \(run.runNumber)")
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(LanTheme.text)
+                                    .lineLimit(2)
+                                Text("\(run.conclusion ?? run.status ?? "") · \(run.headBranch ?? "") · \(lanRelative(run.createdAt))")
+                                    .font(.caption)
+                                    .foregroundStyle(LanTheme.secondary)
+                            }
+                        }
+                    }
+                }
             }
         }
+        .listStyle(.insetGrouped)
+        .lanListBackground()
+        .navigationTitle("Actions")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
@@ -240,16 +389,38 @@ struct ActionJobsView: View {
     @State private var error = ""
 
     var body: some View {
-        resourceList(title: "作业", error: error, isEmpty: jobs.isEmpty, empty: "没有作业") {
-            ForEach(jobs) { job in
-                HStack {
-                    Text(job.name).foregroundStyle(LanTheme.text)
-                    Spacer()
-                    Text(job.conclusion ?? job.status ?? "").font(.caption).foregroundStyle(LanTheme.secondary)
+        List {
+            if !error.isEmpty {
+                Section {
+                    InlineNotice(text: error, tone: .error)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
                 }
-                .lanCard()
+            } else if jobs.isEmpty {
+                Section {
+                    StatusBlock(title: "没有作业", message: "这次运行没有返回作业信息。")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else {
+                Section {
+                    ForEach(jobs) { job in
+                        HStack {
+                            Text(job.name)
+                                .foregroundStyle(LanTheme.text)
+                            Spacer()
+                            Text(job.conclusion ?? job.status ?? "")
+                                .font(.caption)
+                                .foregroundStyle(LanTheme.secondary)
+                        }
+                    }
+                }
             }
         }
+        .listStyle(.insetGrouped)
+        .lanListBackground()
+        .navigationTitle("作业")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
@@ -266,16 +437,36 @@ struct WikiView: View {
     @State private var error = ""
 
     var body: some View {
-        resourceList(title: "Wiki", error: error, isEmpty: pages.isEmpty, empty: "没有公开 Wiki") {
-                ForEach(pages.filter { $0.type == "file" }) { page in
-                NavigationLink {
-                    WikiPageView(owner: repo.owner.login, repo: repo.name, path: page.path, name: page.name)
-                } label: {
-                    Text(page.name).frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(LanTheme.text).lanCard()
+        List {
+            if !error.isEmpty {
+                Section {
+                    InlineNotice(text: error, tone: .error)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
                 }
-                .buttonStyle(.plain)
+            } else if pages.filter({ $0.type == "file" }).isEmpty {
+                Section {
+                    StatusBlock(title: "没有公开 Wiki", message: "这个仓库没有可读取的 Wiki 页面。")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else {
+                Section {
+                    ForEach(pages.filter { $0.type == "file" }) { page in
+                        NavigationLink {
+                            WikiPageView(owner: repo.owner.login, repo: repo.name, path: page.path, name: page.name)
+                        } label: {
+                            Text(page.name)
+                                .foregroundStyle(LanTheme.text)
+                        }
+                    }
+                }
             }
         }
+        .listStyle(.insetGrouped)
+        .lanListBackground()
+        .navigationTitle("Wiki")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
@@ -295,19 +486,45 @@ struct ProjectsView: View {
     @State private var error = ""
 
     var body: some View {
-        resourceList(title: "项目", error: error, isEmpty: projects.isEmpty, empty: "没有经典 Projects") {
-            ForEach(projects) { project in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(project.name).font(.body.weight(.semibold)).foregroundStyle(LanTheme.text)
-                    Text(project.state).font(.caption).foregroundStyle(LanTheme.secondary)
-                    if let body = project.body, !body.isEmpty {
-                        Text(body).font(.footnote).foregroundStyle(LanTheme.tertiary).lineLimit(3)
+        List {
+            if !error.isEmpty {
+                Section {
+                    InlineNotice(text: error, tone: .error)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                }
+            } else if projects.isEmpty {
+                Section {
+                    StatusBlock(title: "没有经典 Projects", message: "这个仓库没有可读取的经典 Projects。Projects v2 没有对等的 REST 列表接口。")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else {
+                Section {
+                    ForEach(projects) { project in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(project.name)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(LanTheme.text)
+                            Text(project.state)
+                                .font(.caption)
+                                .foregroundStyle(LanTheme.secondary)
+                            if let body = project.body, !body.isEmpty {
+                                Text(body)
+                                    .font(.footnote)
+                                    .foregroundStyle(LanTheme.secondary)
+                                    .lineLimit(3)
+                            }
+                        }
+                        .padding(.vertical, 2)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .lanCard()
             }
         }
+        .listStyle(.insetGrouped)
+        .lanListBackground()
+        .navigationTitle("项目")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
@@ -324,40 +541,62 @@ struct ChangesView: View {
     @State private var error = ""
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("这些文件会用 Git Data API 打成一次提交：先建 blob，再基于当前分支建 tree 和 commit，最后移动分支指针。没有令牌不会发出请求。")
-                    .font(.footnote)
-                    .foregroundStyle(LanTheme.secondary)
-                if app.drafts.isEmpty {
+        List {
+            if app.drafts.isEmpty {
+                Section {
                     StatusBlock(title: "没有待提交的文件", message: "编辑文件时点「加入本次提交」。")
-                } else {
-                    ForEach(grouped, id: \.key) { group in
-                        Text(group.key).font(.caption.weight(.semibold)).foregroundStyle(LanTheme.tertiary)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else {
+                ForEach(grouped, id: \.key) { group in
+                    Section(group.key) {
                         ForEach(group.items) { draft in
                             HStack {
-                                Text(draft.path).font(.subheadline.monospaced()).foregroundStyle(LanTheme.text).lineLimit(2)
+                                Text(draft.path)
+                                    .font(.subheadline.monospaced())
+                                    .foregroundStyle(LanTheme.text)
+                                    .lineLimit(2)
                                 Spacer()
-                                Button("移除") { app.unstage(draft.id) }
-                                    .font(.caption.weight(.semibold))
+                                Button("移除", role: .destructive) {
+                                    app.unstage(draft.id)
+                                }
+                                .font(.caption.weight(.semibold))
                             }
-                            .lanCard()
                         }
                     }
+                }
+
+                Section {
                     TextField("提交说明", text: $message)
-                        .padding(12)
-                        .lanGlassField(radius: 12)
-                    if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(LanTheme.danger) }
-                    Button { Task { await commitAll() } } label: {
-                        if busy { ProgressView().tint(LanTheme.accentInk) } else { Text("提交全部") }
+                } footer: {
+                    Text("这些文件会通过 Git Data API 打成一次提交。")
+                }
+
+                if !error.isEmpty {
+                    Section {
+                        InlineNotice(text: error, tone: .error)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets())
                     }
-                    .buttonStyle(PrimaryButtonStyle(enabled: !busy))
+                }
+
+                Section {
+                    Button {
+                        Task { await commitAll() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if busy { ProgressView() } else { Text("提交全部").font(.headline) }
+                            Spacer()
+                        }
+                    }
                     .disabled(busy)
                 }
             }
-            .padding(16)
         }
-        .lanScreen()
+        .listStyle(.insetGrouped)
+        .lanListBackground()
         .navigationTitle("更改")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -408,9 +647,11 @@ struct WikiPageView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if !error.isEmpty {
-                    Text(error).foregroundStyle(LanTheme.danger)
+                    InlineNotice(text: error, tone: .error)
                 } else if text.isEmpty {
                     ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 40)
                 } else {
                     MarkdownBody(text: text)
                 }
@@ -435,34 +676,4 @@ struct WikiPageView: View {
         }
         error = "没有读到这一页。"
     }
-}
-
-private struct ResourceList<Content: View>: View {
-    var title: String
-    var error: String
-    var isEmpty: Bool
-    var empty: String
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                if !error.isEmpty {
-                    StatusBlock(title: title, message: error)
-                } else if isEmpty {
-                    Text(empty).foregroundStyle(LanTheme.secondary).padding(.top, 12)
-                } else {
-                    content
-                }
-            }
-            .padding(16)
-        }
-        .lanScreen()
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-private func resourceList<Content: View>(title: String, error: String, isEmpty: Bool, empty: String, @ViewBuilder content: () -> Content) -> some View {
-    ResourceList(title: title, error: error, isEmpty: isEmpty, empty: empty, content: content)
 }
