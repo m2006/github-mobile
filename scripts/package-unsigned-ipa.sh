@@ -33,14 +33,15 @@ select_xcode_26() {
 select_xcode_26
 
 echo "=== xcodebuild -version ==="
-xcodebuild -version
+VERSION_OUTPUT="$(xcodebuild -version)"
+echo "$VERSION_OUTPUT"
 echo "=== xcode-select -p ==="
 xcode-select -p
 
-VERSION_LINE="$(xcodebuild -version | head -n 1)"
+VERSION_LINE="${VERSION_OUTPUT%%$'\n'*}"
 case "$VERSION_LINE" in
-  Xcode\ 26*|Xcode\ 27*)
-    echo "Xcode major is new enough for glassEffect: $VERSION_LINE"
+  Xcode\ 2[6-9]*|Xcode\ 3[0-9]*)
+    echo "Xcode major is new enough: $VERSION_LINE"
     ;;
   *)
     echo "Expected Xcode 26+, got: $VERSION_LINE" >&2

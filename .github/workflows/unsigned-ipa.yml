@@ -44,8 +44,10 @@ jobs:
             exit 1
           fi
           xcode-select -p
-          xcodebuild -version
-          xcodebuild -version | head -n 1 | grep -E 'Xcode 2[6-9]'
+          XCODE_VERSION_OUTPUT="$(xcodebuild -version)"
+          echo "$XCODE_VERSION_OUTPUT"
+          XCODE_FIRST_LINE="${XCODE_VERSION_OUTPUT%%$'\n'*}"
+          [[ "$XCODE_FIRST_LINE" =~ ^Xcode\ (2[6-9]|[3-9][0-9]) ]] || { echo "Expected Xcode 26+, got: $XCODE_FIRST_LINE" >&2; exit 1; }
       - name: Package unsigned IPA
         run: bash scripts/package-unsigned-ipa.sh
       - uses: actions/upload-artifact@v4
@@ -83,8 +85,10 @@ jobs:
             exit 1
           fi
           xcode-select -p
-          xcodebuild -version
-          xcodebuild -version | head -n 1 | grep -E 'Xcode 2[6-9]'
+          XCODE_VERSION_OUTPUT="$(xcodebuild -version)"
+          echo "$XCODE_VERSION_OUTPUT"
+          XCODE_FIRST_LINE="${XCODE_VERSION_OUTPUT%%$'\n'*}"
+          [[ "$XCODE_FIRST_LINE" =~ ^Xcode\ (2[6-9]|[3-9][0-9]) ]] || { echo "Expected Xcode 26+, got: $XCODE_FIRST_LINE" >&2; exit 1; }
       - name: Package unsigned IPA
         run: bash scripts/package-unsigned-ipa.sh
       - uses: actions/upload-artifact@v4
