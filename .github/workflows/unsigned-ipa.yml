@@ -20,8 +20,8 @@ jobs:
         run: swift test --package-path LanCore
 
   unsigned-ipa:
-    # macos-15 (arm64) 最近经常拿不到 runner；Intel 主机也能产出 arm64 iPhone 二进制。
-    runs-on: macos-15-intel
+    # 使用 macOS 26 Intel 池，仍产出 arm64 iPhone 二进制。
+    runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +62,7 @@ jobs:
   unsigned-ipa-arm64:
     needs: unsigned-ipa
     if: always() && needs.unsigned-ipa.result != 'success'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
