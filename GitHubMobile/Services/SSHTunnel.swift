@@ -119,6 +119,8 @@ final class SSHHostKeyStore: @unchecked Sendable {
     }
 }
 
+private struct SSHHostKeyMismatchError: Error {}
+
 final class SSHHostKeyPinValidator: NIOSSHClientServerAuthenticationDelegate, @unchecked Sendable {
     let host: String
     let port: Int
@@ -134,7 +136,7 @@ final class SSHHostKeyPinValidator: NIOSSHClientServerAuthenticationDelegate, @u
         case .matched, .firstSeen:
             validationCompletePromise.succeed(())
         case .mismatch:
-            validationCompletePromise.fail(InvalidHostKey())
+            validationCompletePromise.fail(SSHHostKeyMismatchError())
         }
     }
 }
